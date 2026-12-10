@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "setup": "tsx scripts/setup.ts",
     "dev": "next dev",
     "worker": "tsx src/server/jobs/worker.ts",
     "job": "tsx src/server/jobs/run.ts",

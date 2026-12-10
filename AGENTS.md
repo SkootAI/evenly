@@ -4,7 +4,7 @@ Shared expenses for groups (homes, trips, couples, teams). Web only; every scree
 
 ## Stack
 
-Next.js (App Router) · TypeScript · Tailwind v4 + shadcn/radix · Postgres + Prisma · better-auth (Google) · pg-boss · Vitest + Playwright.
+Next.js (App Router) · TypeScript · Tailwind v4 + shadcn/radix · Postgres + Prisma · better-auth (email link) · pg-boss · Vitest + Playwright.
 
 ## Layout
 
@@ -39,7 +39,7 @@ tests/unit, tests/e2e
 
 ## Signing in from scripts or a browser you drive
 
-Google sign-in can't be automated. `npm run auth:session -- <email>` prints a `better-auth.session_token` cookie for an existing user; set it on `localhost:3000`. Seeded users have `@example.com` emails.
+Sign-in is by email link; mail lands in Mailpit (UI and API on `localhost:8025`). To skip the inbox, `npm run auth:session -- <email>` prints a `better-auth.session_token` cookie for an existing user; set it on `localhost:3000`. Seeded users have `@example.com` emails.
 
 ## Rules
 

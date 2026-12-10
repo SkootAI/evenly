@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getViewer } from "@/server/auth/session";
 import { LogoMark } from "@/components/brand/logo";
-import { GoogleButton } from "@/components/app/google-button";
+import { EmailSignIn } from "@/components/app/email-sign-in";
 
 export const metadata = { title: "Sign in" };
 
@@ -9,8 +9,8 @@ function safeNext(next?: string) {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
 }
 
-export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const { next } = await searchParams;
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+  const { next, error } = await searchParams;
   const target = safeNext(next);
   if (await getViewer()) redirect(target);
   return (
@@ -25,7 +25,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           <h1 className="font-logo text-6xl italic">evenly</h1>
           <p className="text-muted-foreground">Shared money, settled.</p>
         </div>
-        <GoogleButton callbackURL={target} />
+        <EmailSignIn callbackURL={target} inboxUrl={process.env.MAIL_INBOX_URL} linkFailed={Boolean(error)} />
       </div>
       <SquareMotif />
     </main>

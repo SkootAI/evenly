@@ -1,6 +1,8 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { stateFile } from "./global-setup";
 
+const MAILPIT = "http://localhost:8025";
+
 async function as(browser: Browser, who: "asha" | "ben", isMobile: boolean) {
   const context = await browser.newContext({
     storageState: stateFile(who),
@@ -117,8 +119,32 @@ test("people outside a group can't read or write it", async ({ browser, isMobile
 test("signed-out visitors go to sign in", async ({ page }) => {
   await page.goto("/groups");
   await expect(page).toHaveURL(/\/sign-in/);
-  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue with email" })).toBeVisible();
   expect((await page.request.get("/api/activity")).status()).toBe(401);
+});
+
+test("signs in with an email link that works once", async ({ page, browser, request }, info) => {
+  const email = `cara.${info.project.name}.e2e@example.test`;
+  const search = `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`;
+  await request.delete(search);
+
+  await page.goto("/sign-in?next=/groups");
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Continue with email" }).click();
+  await expect(page.getByText("Check your inbox")).toBeVisible();
+
+  let id = "";
+  await expect.poll(async () => (id = (await (await request.get(search)).json()).messages?.[0]?.ID ?? "")).not.toBe("");
+  const message = await (await request.get(`${MAILPIT}/api/v1/message/${id}`)).json();
+  const link = (message.Text as string).match(/http\S+magic-link\/verify\S+/)?.[0];
+  expect(link).toBeTruthy();
+
+  await page.goto(link!);
+  await expect(page).toHaveURL(/\/groups$/);
+
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(link!);
+  await expect(other.getByRole("alert")).toHaveText("That link has expired. Send a new one.");
 });
 
 test("search finds a group and opens it", async ({ browser, isMobile }) => {
