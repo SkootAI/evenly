@@ -1,0 +1,286 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Auth (better-auth) ────────────────────────────────────────────────
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  timezone      String    @default("Asia/Kolkata")
+  currency      String    @default("INR")
+  digestEnabled Boolean   @default(true)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  sessions      Session[]
+  accounts      Account[]
+
+  memberships       Membership[]
+  groupsCreated     Group[]          @relation("GroupCreatedBy")
+  expensesPaid      Expense[]        @relation("ExpensePaidBy")
+  expensesCreated   Expense[]        @relation("ExpenseCreatedBy")
+  shares            ExpenseShare[]
+  settlementsFrom   Settlement[]     @relation("SettlementFrom")
+  settlementsTo     Settlement[]     @relation("SettlementTo")
+  settlementsLogged Settlement[]     @relation("SettlementCreatedBy")
+  recurringPaid     RecurringRule[]  @relation("RecurringPaidBy")
+  recurringCreated  RecurringRule[]  @relation("RecurringCreatedBy")
+  activity          ActivityEvent[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime @db.Timestamptz(3)
+  token     String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(3)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ── Evenly ────────────────────────────────────────────────────────────
+
+enum GroupKind {
+  HOME
+  TRIP
+  COUPLE
+  WORK
+  OTHER
+}
+
+enum MemberRole {
+  OWNER
+  MEMBER
+}
+
+enum SplitMode {
+  EQUAL
+  EXACT
+  PERCENT
+  SHARES
+}
+
+enum Category {
+  FOOD
+  GROCERIES
+  RENT
+  UTILITIES
+  TRANSPORT
+  TRAVEL
+  STAYS
+  SHOPPING
+  FUN
+  HEALTH
+  GIFTS
+  OTHER
+}
+
+enum ActivityType {
+  GROUP_CREATED
+  GROUP_UPDATED
+  MEMBER_JOINED
+  MEMBER_LEFT
+  EXPENSE_ADDED
+  EXPENSE_UPDATED
+  EXPENSE_DELETED
+  EXPENSE_RESTORED
+  SETTLEMENT_ADDED
+  SETTLEMENT_DELETED
+}
+
+model Group {
+  id          String    @id @default(cuid())
+  name        String
+  emoji       String    @default("👥")
+  kind        GroupKind @default(OTHER)
+  currency    String    @default("INR")
+  inviteCode  String    @unique
+  createdById String
+  createdBy   User      @relation("GroupCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  memberships Membership[]
+  expenses    Expense[]
+  settlements Settlement[]
+  recurring   RecurringRule[]
+  activity    ActivityEvent[]
+
+  @@map("group")
+}
+
+model Membership {
+  id       String     @id @default(cuid())
+  groupId  String
+  group    Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     MemberRole @default(MEMBER)
+  joinedAt DateTime   @default(now()) @db.Timestamptz(3)
+  leftAt   DateTime?  @db.Timestamptz(3)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+  @@map("membership")
+}
+
+/// Amounts are integers in the currency's minor unit (paise, cents).
+model Expense {
+  id              String         @id @default(cuid())
+  groupId         String
+  group           Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  description     String
+  amountMinor     Int
+  currency        String
+  date            DateTime       @db.Date
+  category        Category       @default(OTHER)
+  notes           String?
+  splitMode       SplitMode      @default(EQUAL)
+  paidById        String
+  paidBy          User           @relation("ExpensePaidBy", fields: [paidById], references: [id])
+  createdById     String
+  createdBy       User           @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
+  recurringRuleId String?
+  recurringRule   RecurringRule? @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime?      @db.Timestamptz(3)
+
+  shares   ExpenseShare[]
+  activity ActivityEvent[]
+
+  @@unique([recurringRuleId, date])
+  @@index([groupId, date(sort: Desc)])
+  @@index([paidById])
+  @@map("expense")
+}
+
+model ExpenseShare {
+  id          String  @id @default(cuid())
+  expenseId   String
+  expense     Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User    @relation(fields: [userId], references: [id])
+  amountMinor Int
+  /// Raw input for the split: shares, or percent in basis points. Null for EQUAL and EXACT.
+  weight      Int?
+
+  @@unique([expenseId, userId])
+  @@index([userId])
+  @@map("expense_share")
+}
+
+model Settlement {
+  id          String    @id @default(cuid())
+  groupId     String
+  group       Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromUserId  String
+  fromUser    User      @relation("SettlementFrom", fields: [fromUserId], references: [id])
+  toUserId    String
+  toUser      User      @relation("SettlementTo", fields: [toUserId], references: [id])
+  amountMinor Int
+  currency    String
+  date        DateTime  @db.Date
+  createdById String
+  createdBy   User      @relation("SettlementCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  activity ActivityEvent[]
+
+  @@index([groupId, date(sort: Desc)])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@map("settlement")
+}
+
+model RecurringRule {
+  id          String    @id @default(cuid())
+  groupId     String
+  group       Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  description String
+  amountMinor Int
+  category    Category  @default(OTHER)
+  splitMode   SplitMode @default(EQUAL)
+  /// [{ userId, amountMinor, weight }] as entered; parsed in the repository.
+  shares      Json
+  paidById    String
+  paidBy      User      @relation("RecurringPaidBy", fields: [paidById], references: [id])
+  dayOfMonth  Int
+  nextRunOn   DateTime  @db.Date
+  active      Boolean   @default(true)
+  createdById String
+  createdBy   User      @relation("RecurringCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  expenses Expense[]
+
+  @@index([active, nextRunOn])
+  @@map("recurring_rule")
+}
+
+model ActivityEvent {
+  id           String       @id @default(cuid())
+  groupId      String
+  group        Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  actorId      String
+  actor        User         @relation(fields: [actorId], references: [id])
+  type         ActivityType
+  expenseId    String?
+  expense      Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  settlementId String?
+  settlement   Settlement?  @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  /// Snapshot for display: { description?, amountMinor?, currency?, otherUserId? }
+  data         Json         @default("{}")
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([groupId, createdAt(sort: Desc)])
+  @@map("activity_event")
+}
