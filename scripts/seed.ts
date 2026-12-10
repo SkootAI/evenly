@@ -7,6 +7,7 @@ import { Category, GroupKind, SplitMode } from "@/shared/enums";
 import { allocate, computeSplit, type SplitInput } from "@/shared/split";
 import { simplifyDebts } from "@/shared/debts";
 import { nextMonthly } from "@/shared/recurrence";
+import { nameFromEmail } from "@/shared/names";
 import {
   CLUB_GROUPS,
   COUPLE_EMOJI,
@@ -584,23 +585,29 @@ function fest(users: string[], me: string[]) {
 
 // ── The person signing in ─────────────────────────────────────────────
 
+/**
+ * The accounts that get groups and history: emails passed on the command line, or else everyone who
+ * has signed in (anyone outside the sample and test domains).
+ */
 async function meUsers(): Promise<string[]> {
-  const emails = (process.env.SEED_ME_EMAIL ?? "")
-    .split(",")
+  const emails = process.argv
+    .slice(2)
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+  if (!emails.length) {
+    const signedUp = await prisma.user.findMany({
+      where: { NOT: [{ email: { endsWith: "@example.com" } }, { email: { endsWith: "@example.test" } }] },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    return signedUp.map((u) => u.id);
+  }
   const ids: string[] = [];
   for (const email of emails) {
-    const local = email
-      .split("@")[0]
-      .replace(/[._-]+/g, " ")
-      .replace(/\d+/g, "")
-      .trim();
-    const name = local.replace(/\b\w/g, (c) => c.toUpperCase()) || "You";
     const user = await prisma.user.upsert({
       where: { email },
       update: { emailVerified: true },
-      create: { id: randomUUID(), email, name, emailVerified: true },
+      create: { id: randomUUID(), email, name: nameFromEmail(email), emailVerified: true },
     });
     ids.push(user.id);
   }
@@ -925,7 +932,7 @@ async function main() {
   for (let i = 0; i < 150; i++) work(users);
   for (let i = 0; i < 45; i++) club(users);
   if (me.length) persona(me, users, festGroup, core);
-  else console.log("  SEED_ME_EMAIL is empty: no groups for you. Set it to your Google email and run again.");
+  else console.log("  Nobody has signed in yet, so no account got history. Sign in, then run this again.");
   console.log(`  generated in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
   await insert("users", rows.users, (b) => prisma.user.createMany({ data: b }));

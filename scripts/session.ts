@@ -1,5 +1,5 @@
 /**
- * Signs a user in without Google, for scripts, tests and browser automation on your machine.
+ * Signs a user in without the email link, for scripts, tests and browser automation on your machine.
  * Prints the session cookie: npm run auth:session -- someone@example.com
  * Refuses to run against production.
  */

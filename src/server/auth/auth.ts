@@ -1,7 +1,10 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
+import { magicLink } from "better-auth/plugins";
 import { prisma } from "@/server/db";
+import { sendSignInLink } from "@/server/auth/sign-in-email";
+import { nameFromEmail } from "@/shared/names";
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -20,17 +23,6 @@ export const auth = betterAuth({
   baseURL,
   secret: requiredEnv("BETTER_AUTH_SECRET"),
   trustedOrigins,
-  socialProviders: {
-    google: {
-      clientId: requiredEnv("GOOGLE_CLIENT_ID"),
-      clientSecret: requiredEnv("GOOGLE_CLIENT_SECRET"),
-      prompt: "select_account",
-    },
-  },
-  account: {
-    // People added to a group by email before they sign in get their account linked on first Google sign-in.
-    accountLinking: { enabled: true, trustedProviders: ["google"] },
-  },
   user: {
     additionalFields: {
       timezone: { type: "string", required: false, defaultValue: "Asia/Kolkata", input: false },
@@ -42,5 +34,18 @@ export const auth = betterAuth({
     expiresIn: 60 * 60 * 24 * 30,
     updateAge: 60 * 60 * 24,
   },
-  plugins: [nextCookies()],
+  databaseHooks: {
+    user: {
+      // Email sign-up has no name yet; people can change it in settings.
+      create: { before: async (user) => ({ data: { ...user, name: user.name?.trim() || nameFromEmail(user.email) } }) },
+    },
+  },
+  plugins: [
+    magicLink({
+      expiresIn: 15 * 60,
+      storeToken: "hashed",
+      sendMagicLink: ({ email, url }) => sendSignInLink(email, url),
+    }),
+    nextCookies(),
+  ],
 });

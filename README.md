@@ -7,26 +7,24 @@ Shared expenses for homes, trips and friends: add what you paid, see who owes wh
 Needs Node 24+ and Docker.
 
 ```bash
-cp .env.example .env        # fill in the Google keys, a secret and SEED_ME_EMAIL
 npm install
-docker compose up -d        # Postgres on 5433, Mailpit on 8025
-npx prisma migrate dev
-npm run db:seed             # ~5k users, ~1.2k groups, ~80k expenses; about a minute
-npm run dev                 # http://localhost:3000
-npm run worker              # background jobs, in a second terminal
+npm run setup      # .env, Postgres and Mailpit in Docker, schema
+npm run dev        # http://localhost:3000
 ```
 
-Sign in with Google as `SEED_ME_EMAIL` to land in an account with history. Email goes to Mailpit: http://localhost:8025.
-
-Google sign-in needs `http://localhost:3000/api/auth/callback/google` as a redirect URI on the OAuth client.
+1. Sign in with any email. The link arrives in the local inbox: http://localhost:8025.
+2. `npm run db:seed` fills your account with groups and history (~5k people, ~80k expenses; about a minute).
+3. `npm run worker` in a second terminal runs background jobs (recurring expenses, monthly email).
 
 ## Scripts
 
 | Script                                            | Does                                                          |
 | ------------------------------------------------- | ------------------------------------------------------------- |
+| `npm run setup`                                   | First run: .env, containers, schema. Safe to rerun            |
 | `npm run dev` / `worker`                          | App / job worker                                              |
 | `npm run job -- recurring\|digest [email]`        | Run a job once, now                                           |
 | `npm test` / `test:e2e`                           | Unit tests (Vitest) / browser tests (Playwright)              |
 | `npm run format` / `lint` / `typecheck` / `build` | Format / checks                                               |
-| `npm run db:migrate` / `db:seed` / `db:reset`     | Schema change / sample data / wipe and reseed                 |
+| `npm run db:seed [-- <email>…]`                   | Sample data; history goes to signed-in accounts or the emails |
+| `npm run db:migrate` / `db:reset`                 | Schema change / wipe everything and reseed                    |
 | `npm run auth:session -- <email>`                 | Session cookie for a user, for scripts and browser automation |

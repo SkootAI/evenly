@@ -6,7 +6,7 @@ import { HttpError } from "@/server/http";
 import { LogoMark } from "@/components/brand/logo";
 import { AvatarStack } from "@/components/app/avatar";
 import { GroupTile } from "@/components/app/group-tile";
-import { GoogleButton } from "@/components/app/google-button";
+import { EmailSignIn } from "@/components/app/email-sign-in";
 import { JoinButton } from "@/components/app/join-button";
 
 export const metadata = { title: "Join" };
@@ -37,7 +37,7 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
                 </div>
               </div>
             </div>
-            {viewer ? <JoinButton code={code} /> : <GoogleButton callbackURL={`/join/${code}`} />}
+            {viewer ? <JoinButton code={code} /> : <EmailSignIn callbackURL={`/join/${code}`} inboxUrl={process.env.MAIL_INBOX_URL} />}
           </>
         ) : (
           <div className="space-y-3">

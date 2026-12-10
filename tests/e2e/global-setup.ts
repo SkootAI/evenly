@@ -11,12 +11,11 @@ export const USERS = {
 
 export const stateFile = (who: keyof typeof USERS) => `tests/e2e/.auth/${who}.json`;
 
-/** Fresh test users with a session each; their old groups are removed first. */
+/** Fresh test users with a session each; earlier test users and their groups are removed first. */
 export default async function globalSetup() {
   const prisma = new PrismaClient();
   try {
-    const emails = Object.values(USERS).map((u) => u.email);
-    const old = await prisma.user.findMany({ where: { email: { in: emails } }, select: { id: true } });
+    const old = await prisma.user.findMany({ where: { email: { endsWith: "e2e@example.test" } }, select: { id: true } });
     const ids = old.map((u) => u.id);
     await prisma.group.deleteMany({ where: { memberships: { some: { userId: { in: ids } } } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
