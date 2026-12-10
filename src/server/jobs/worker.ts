@@ -1,0 +1,43 @@
+import "dotenv/config";
+import { PgBoss } from "pg-boss";
+import { QUEUES } from "./queues";
+import { recurringService } from "@/server/modules/recurring/recurring.service";
+import { digestService } from "@/server/modules/digest/digest.service";
+import { todayIn } from "@/shared/dates";
+
+const log = (msg: string) => console.log(`[worker] ${msg}`);
+
+async function main() {
+  const boss = new PgBoss(process.env.DATABASE_URL!);
+  boss.on("error", (e) => console.error("[worker]", e));
+  await boss.start();
+
+  await boss.createQueue(QUEUES.recurring, { retryLimit: 3, retryDelay: 60, expireInSeconds: 15 * 60 });
+  await boss.createQueue(QUEUES.digest, { retryLimit: 2, retryDelay: 300, expireInSeconds: 60 * 60 });
+
+  // Recurring expenses: hourly, so a new day is picked up soon after midnight in India.
+  await boss.schedule(QUEUES.recurring, "5 * * * *", null, { tz: "Asia/Kolkata" });
+  // Digest: 9am on the 1st.
+  await boss.schedule(QUEUES.digest, "0 9 1 * *", null, { tz: "Asia/Kolkata" });
+
+  await boss.work(QUEUES.recurring, async () => {
+    await recurringService.runDue(new Date(`${todayIn("Asia/Kolkata")}T00:00:00Z`), log);
+  });
+  await boss.work(QUEUES.digest, async () => {
+    await digestService.sendMonthly(new Date(), log);
+  });
+
+  log("ready");
+  const stop = async () => {
+    log("stopping");
+    await boss.stop({ graceful: true });
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
