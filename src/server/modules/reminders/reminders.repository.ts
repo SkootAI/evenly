@@ -29,6 +29,14 @@ export const remindersRepository = {
     return prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, email: true, remindersEnabled: true } });
   },
 
+  /** People who may get the weekly email: reminders on and in at least one group. Optionally just one email. */
+  weeklyRecipients(email?: string) {
+    return prisma.user.findMany({
+      where: { remindersEnabled: true, memberships: { some: { leftAt: null } }, ...(email ? { email } : {}) },
+      orderBy: { id: "asc" },
+    });
+  },
+
   group(groupId: string) {
     return prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { name: true, currency: true } });
   },

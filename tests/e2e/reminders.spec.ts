@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { stateFile, USERS } from "./global-setup";
 
@@ -16,6 +17,11 @@ const inbox = (email: string) => `${MAILPIT}/api/v1/search?query=${encodeURIComp
 
 async function inboxCount(request: APIRequestContext, email: string): Promise<number> {
   return (await (await request.get(inbox(email))).json()).messages_count;
+}
+
+/** Runs the weekly reminder job once, for one person, and returns what it printed. */
+function runWeekly(email: string) {
+  return execSync(`npm run job -- reminders ${email}`, { encoding: "utf8", stdio: "pipe" });
 }
 
 async function setReminders(page: Page, remindersEnabled: boolean) {
@@ -142,6 +148,8 @@ test("no reminder emails for someone who turned them off", async ({ browser, isM
     await asha.goto(`/groups/${group.id}/balances`);
     await asha.getByRole("button", { name: "Remind" }).click();
     await expect(asha.getByText("Ben has turned off reminder emails")).toBeVisible();
+    // AC5 (weekly part): the job skips Ben altogether, so nothing is sent or held for him.
+    expect(runWeekly(BEN)).toMatch(/: 0 sent, 0 already sent, 0 failed/);
     expect(await inboxCount(request, BEN)).toBe(0);
   } finally {
     await setReminders(ben, true);
@@ -151,4 +159,30 @@ test("no reminder emails for someone who turned them off", async ({ browser, isM
   await asha.getByRole("button", { name: "Remind" }).click();
   await expect(asha.getByText("Reminder sent to Ben")).toBeVisible();
   await expect.poll(() => inboxCount(request, BEN)).toBe(1);
+});
+
+test("weekly email goes to people who owe, once a week", async ({ browser, isMobile, request }) => {
+  test.skip(isMobile, "Job check; once is enough");
+  test.setTimeout(120_000);
+  const asha = await as(browser, "asha", false);
+  const ben = await as(browser, "ben", false);
+  await setReminders(ben, true);
+  const group = await benOwesAsha(asha, ben);
+  await request.delete(inbox(BEN));
+  await request.delete(inbox(USERS.asha.email));
+
+  // AC4: run twice, one email.
+  expect(runWeekly(BEN)).toMatch(/: 1 sent, 0 already sent, 0 failed/);
+  expect(runWeekly(BEN)).toMatch(/: 0 sent, 1 already sent, 0 failed/);
+  await expect.poll(() => inboxCount(request, BEN)).toBe(1);
+  const { messages } = await (await request.get(inbox(BEN))).json();
+  const message = await (await request.get(`${MAILPIT}/api/v1/message/${messages[0].ID}`)).json();
+  expect(message.Subject).toMatch(/^Settle up: you owe/);
+  expect(message.Text).toContain(`${group.name}: ₹600 to ${USERS.asha.name}`);
+  expect(message.Text).toContain(`/groups/${group.id}/balances`);
+  expect(message.Text).toContain("/settings");
+
+  // Asha is only owed, so she gets no weekly email.
+  expect(runWeekly(USERS.asha.email)).toMatch(/: 0 sent, 0 already sent, 0 failed/);
+  expect(await inboxCount(request, USERS.asha.email)).toBe(0);
 });
