@@ -1,21 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, Minus, Plus, Repeat, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Command, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import type { ExpenseDTO, PersonDTO } from "@/shared/contracts";
+import type { ExpenseDTO, ExpenseSuggestionDTO, PersonDTO } from "@/shared/contracts";
 import { Category, SplitMode } from "@/shared/enums";
 import { CATEGORIES, CATEGORY_META, suggestCategory } from "@/shared/categories";
 import { computeSplit } from "@/shared/split";
 import { currencySymbol, formatMoney, parseAmount, toInputString } from "@/shared/money";
 import { todayIn } from "@/shared/dates";
+import { CHIP_LIMIT, matchSuggestions, normaliseDescription } from "@/shared/suggestions";
 import { Avatar, firstName } from "./avatar";
 import { CategoryIcon } from "./category-icon";
 import { GroupTile } from "./group-tile";
@@ -31,8 +33,21 @@ const MODES: { mode: SplitMode; label: string }[] = [
 ];
 
 const LAST_GROUP_KEY = "evenly:last-group";
+const lastPeopleKey = (groupId: string) => `evenly:last-people:${groupId}`;
 
 type Values = Record<string, string>;
+
+/** Who a new expense starts with: the people from last time in this group who are still members, else everyone (just you in big groups). */
+function startingPeople(groupId: string, members: PersonDTO[], viewerId: string): Set<string> {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(lastPeopleKey(groupId)) ?? "null");
+  } catch {}
+  const current = new Set(members.map((m) => m.id));
+  const remembered = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string" && current.has(id)) : [];
+  if (remembered.length) return new Set(remembered);
+  return new Set(members.length > 12 ? [viewerId] : members.map((m) => m.id));
+}
 
 function parsePercent(text: string): number | null {
   if (text.trim() === "") return 0;
@@ -85,11 +100,21 @@ export function ExpenseSheet({
   const [filter, setFilter] = useState("");
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(!expenseId);
+  const [suggestionsBy, setSuggestionsBy] = useState<Record<string, ExpenseSuggestionDTO[]>>({});
+  const suggestions = groupId && !editing ? (suggestionsBy[groupId] ?? null) : null;
+  const [suggesting, setSuggesting] = useState(false);
+  const [active, setActive] = useState(0);
+  // The amount a chip filled in, while it's unchanged: "Same as last time".
+  const [prefilled, setPrefilled] = useState<string | null>(null);
+  // The group whose people a chip has already set, so loading its members doesn't replace them.
+  const chipPeopleFor = useRef<string | null>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
 
   const group = groups.find((g) => g.id === groupId);
   const currency = group?.currency ?? viewer.currency;
 
-  // Members of the chosen group. Big groups start with just you; small ones with everyone.
+  // Members of the chosen group. A new expense starts with the people from last time, else the defaults.
   useEffect(() => {
     if (!open || !groupId || membersBy[groupId]) return;
     let cancelled = false;
@@ -97,13 +122,27 @@ export function ExpenseSheet({
       .then((list) => {
         if (cancelled) return;
         setMembersBy((m) => ({ ...m, [groupId]: list }));
-        if (!expenseId) setIncluded(new Set(list.length > 12 ? [viewer.id] : list.map((m) => m.id)));
+        if (!expenseId && chipPeopleFor.current !== groupId) setIncluded(startingPeople(groupId, list, viewer.id));
       })
       .catch((e) => toast.error(e.message));
     return () => {
       cancelled = true;
     };
   }, [open, groupId, membersBy, expenseId, viewer.id]);
+
+  // What this group usually adds, for the chips and the description dropdown. Without it the form still works, so a failure just shows none.
+  useEffect(() => {
+    if (!open || !groupId || expenseId || suggestionsBy[groupId]) return;
+    let cancelled = false;
+    api<ExpenseSuggestionDTO[]>(`/api/groups/${groupId}/suggestions`)
+      .catch((): ExpenseSuggestionDTO[] => [])
+      .then((list) => {
+        if (!cancelled) setSuggestionsBy((s) => ({ ...s, [groupId]: list }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, groupId, expenseId, suggestionsBy]);
 
   // The expense being edited.
   useEffect(() => {
@@ -174,6 +213,54 @@ export function ExpenseSheet({
   function onDescription(text: string) {
     setDescription(text);
     if (!categoryTouched) setCategory(suggestCategory(text) ?? Category.OTHER);
+    setSuggesting(true);
+    setActive(0);
+  }
+
+  const matches = suggesting && suggestions ? matchSuggestions(suggestions, description) : [];
+
+  /** A chip or a dropdown pick fills what it knows; nothing is saved until Save. */
+  function applySuggestion(s: ExpenseSuggestionDTO) {
+    setDescription(s.description);
+    setCategory(s.category);
+    setCategoryTouched(true);
+    setSuggesting(false);
+    if (s.paidById) setPaidById(s.paidById);
+    if (s.peopleIds.length && groupId) {
+      chipPeopleFor.current = groupId;
+      setMode(SplitMode.EQUAL);
+      setValues({});
+      setIncluded(new Set(s.peopleIds));
+    }
+    // Leave an amount the user typed; replace one an earlier chip filled.
+    if (amount === "" || amount === prefilled) {
+      const fixed = s.fixedAmountMinor === null ? "" : toInputString(s.fixedAmountMinor, currency);
+      setAmount(fixed);
+      setPrefilled(fixed || null);
+      if (!fixed) amountRef.current?.focus();
+    }
+  }
+
+  function onDescriptionKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!matches.length || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    const at = Math.min(active, matches.length - 1);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((at + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      applySuggestion(matches[at]);
+    } else if (e.key === "Escape") {
+      setSuggesting(false);
+    }
+  }
+
+  /** Another group: its own people, and you as the payer, since the last payer may not be in it. */
+  function chooseGroup(id: string) {
+    if (id === groupId) return;
+    setGroupId(id);
+    setPaidById(viewer.id);
+    if (membersBy[id]) setIncluded(startingPeople(id, membersBy[id], viewer.id));
   }
 
   function switchMode(next: SplitMode) {
@@ -206,13 +293,14 @@ export function ExpenseSheet({
     setMode(next);
   }
 
-  const canSave = loaded && !!groupId && totalMinor > 0 && description.trim().length > 0 && result.ok && !saving;
+  // A new expense can skip the description; it's saved under the category's name.
+  const canSave = loaded && !!groupId && totalMinor > 0 && (!editing || description.trim().length > 0) && result.ok && !saving;
 
   async function save() {
     if (!canSave || !groupId) return;
     setSaving(true);
     const body = {
-      description: description.trim(),
+      description: description.trim() || CATEGORY_META[category].label,
       amountMinor: totalMinor,
       date,
       category,
@@ -227,6 +315,8 @@ export function ExpenseSheet({
       else await api(`/api/groups/${groupId}/expenses`, { body });
       try {
         localStorage.setItem(LAST_GROUP_KEY, groupId);
+        // Only people are remembered; the payer starts as you every time.
+        if (!editing) localStorage.setItem(lastPeopleKey(groupId), JSON.stringify(body.people.map((p) => p.userId)));
       } catch {}
       toast.success(editing ? "Saved" : `${formatMoney(totalMinor, currency)} added to ${group?.name ?? "the group"}`);
       onOpenChange(false);
@@ -290,6 +380,13 @@ export function ExpenseSheet({
       onOpenChange={onOpenChange}
       title={editing ? "Edit expense" : "New expense"}
       wide
+      onEscapeKeyDown={(e) => {
+        // Escape closes the description dropdown first, then the sheet.
+        if (matches.length) {
+          e.preventDefault();
+          setSuggesting(false);
+        }
+      }}
       footer={
         <div className="flex items-center gap-3">
           {editing ? (
@@ -333,7 +430,7 @@ export function ExpenseSheet({
               <button
                 key={g.id}
                 type="button"
-                onClick={() => setGroupId(g.id)}
+                onClick={() => chooseGroup(g.id)}
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-full border py-1 pr-3.5 pl-1 text-sm transition-colors",
                   g.id === groupId ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted",
@@ -351,20 +448,52 @@ export function ExpenseSheet({
           </div>
         ) : null}
 
+        {/* Usual: this group's most repeated expenses, or starters for a new group */}
+        {!editing && groupId && (suggestions === null || suggestions.length > 0) ? (
+          <div role="group" aria-label="Usual" className="-mx-5 no-scrollbar flex gap-2 overflow-x-auto px-5 md:-mx-7 md:px-7">
+            {suggestions === null
+              ? Array.from({ length: 3 }).map((_, i) => <span key={i} className="h-9 w-24 shrink-0 animate-pulse rounded-full bg-muted" />)
+              : suggestions.slice(0, CHIP_LIMIT).map((s) => {
+                  const on = normaliseDescription(s.description) === normaliseDescription(description);
+                  return (
+                    <button
+                      key={s.description}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => applySuggestion(s)}
+                      className={cn(
+                        "flex h-9 shrink-0 items-center gap-1.5 rounded-full border py-1 pr-3.5 pl-1 text-sm transition-colors",
+                        on ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted",
+                      )}
+                    >
+                      <CategoryIcon category={s.category} size="sm" />
+                      <span className="max-w-40 truncate">{s.description}</span>
+                    </button>
+                  );
+                })}
+          </div>
+        ) : null}
+
         {/* Amount */}
-        <label className="flex items-baseline justify-center gap-1 py-2">
-          <span className="display text-3xl text-muted-foreground">{currencySymbol(currency)}</span>
-          <input
-            autoFocus
-            inputMode="decimal"
-            placeholder="0"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
-            aria-label="Amount"
-            className="display tabular w-full max-w-[9ch] bg-transparent text-center text-6xl outline-none placeholder:text-muted-foreground/40"
-            style={{ width: `${Math.max(1, amount.length || 1) + 0.5}ch` }}
-          />
-        </label>
+        <div>
+          <label className="flex items-baseline justify-center gap-1 py-2">
+            <span className="display text-3xl text-muted-foreground">{currencySymbol(currency)}</span>
+            <input
+              ref={amountRef}
+              autoFocus
+              inputMode="decimal"
+              placeholder="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
+              aria-label="Amount"
+              className="display tabular w-full max-w-[9ch] bg-transparent text-center text-6xl outline-none placeholder:text-muted-foreground/40"
+              style={{ width: `${Math.max(1, amount.length || 1) + 0.5}ch` }}
+            />
+          </label>
+          {prefilled !== null && amount === prefilled ? (
+            <p className="text-center text-xs text-muted-foreground">Same as last time</p>
+          ) : null}
+        </div>
 
         <div className="space-y-3">
           <div className="flex items-center gap-3">
@@ -400,14 +529,50 @@ export function ExpenseSheet({
                 </div>
               </PopoverContent>
             </Popover>
-            <Input
-              value={description}
-              onChange={(e) => onDescription(e.target.value)}
-              placeholder="What was it for?"
-              aria-label="Description"
-              maxLength={120}
-              className="h-11 rounded-xl border-0 bg-muted px-4 text-[15px] shadow-none focus-visible:ring-2"
-            />
+            <div className="relative min-w-0 flex-1">
+              <Input
+                value={description}
+                onChange={(e) => onDescription(e.target.value)}
+                onKeyDown={onDescriptionKey}
+                onBlur={() => setSuggesting(false)}
+                placeholder={!editing && categoryTouched ? CATEGORY_META[category].label : "What was it for?"}
+                aria-label="Description"
+                role="combobox"
+                aria-expanded={matches.length > 0}
+                aria-controls={matches.length ? listId : undefined}
+                aria-autocomplete="list"
+                autoComplete="off"
+                maxLength={120}
+                className="h-11 rounded-xl border-0 bg-muted px-4 text-[15px] shadow-none focus-visible:ring-2"
+              />
+              {matches.length ? (
+                // Picks from this group's past expenses, already loaded: no request per keystroke. Mouse down keeps focus in the input.
+                <Command
+                  id={listId}
+                  label="Past expenses"
+                  shouldFilter={false}
+                  value={matches[Math.min(active, matches.length - 1)].description}
+                  onValueChange={(v) => {
+                    const i = matches.findIndex((m) => normaliseDescription(m.description) === normaliseDescription(v));
+                    if (i >= 0) setActive(i);
+                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="absolute inset-x-0 top-full z-20 mt-1 size-auto border border-border shadow-soft"
+                >
+                  <CommandList>
+                    {matches.map((s) => (
+                      <CommandItem key={s.description} value={s.description} onSelect={() => applySuggestion(s)} className="gap-2.5 py-2">
+                        <CategoryIcon category={s.category} size="sm" />
+                        <span className="min-w-0 flex-1 truncate">{s.description}</span>
+                        {s.fixedAmountMinor !== null ? (
+                          <span className="tabular text-xs text-muted-foreground">{formatMoney(s.fixedAmountMinor, currency)}</span>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandList>
+                </Command>
+              ) : null}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

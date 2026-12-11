@@ -108,6 +108,20 @@ export type ExpenseDTO = {
   updatedAt: string;
 };
 
+/** Something a new expense can be filled in from. The sheet shows the first few as chips; its description dropdown searches them all. */
+export type ExpenseSuggestionDTO = {
+  description: string;
+  category: Category;
+  /** Who usually pays; null keeps the sheet's default payer. */
+  paidById: string | null;
+  /** Current members from the latest use; empty keeps the sheet's default people. */
+  peopleIds: string[];
+  /** Only when the last 3 amounts matched. */
+  fixedAmountMinor: number | null;
+  /** Uses among the group's recent expenses; 0 for starter suggestions. */
+  count: number;
+};
+
 export type ExpenseRowDTO = Omit<ExpenseDTO, "shares" | "notes" | "createdBy" | "createdAt" | "updatedAt"> & {
   participantCount: number;
   kind: "expense";

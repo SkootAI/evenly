@@ -72,4 +72,20 @@ export const expensesRepository = {
       include: { ...expenseInclude, recurringRule: { select: { id: true, active: true } } },
     });
   },
+
+  /** A group's latest non-deleted expenses with who shared them, newest first. */
+  recentForSuggestions(groupId: string, take: number) {
+    return prisma.expense.findMany({
+      where: { groupId, deletedAt: null },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      take,
+      select: {
+        description: true,
+        category: true,
+        amountMinor: true,
+        paidById: true,
+        shares: { select: { userId: true } },
+      },
+    });
+  },
 };
