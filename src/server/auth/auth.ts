@@ -28,6 +28,7 @@ export const auth = betterAuth({
       timezone: { type: "string", required: false, defaultValue: "Asia/Kolkata", input: false },
       currency: { type: "string", required: false, defaultValue: "INR", input: false },
       digestEnabled: { type: "boolean", required: false, defaultValue: true, input: false },
+      remindersEnabled: { type: "boolean", required: false, defaultValue: true, input: false },
     },
   },
   session: {

@@ -4,7 +4,7 @@ import { groupsService } from "@/server/modules/groups/groups.service";
 import { formatMoney } from "@/shared/money";
 import { Avatar, firstName } from "@/components/app/avatar";
 import { BigMoney } from "@/components/app/money";
-import { SettleButton } from "@/components/app/group-buttons";
+import { RemindButton, SettleButton } from "@/components/app/group-buttons";
 import { Card, Empty, Section } from "@/components/app/section";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +48,9 @@ export default async function BalancesPage({ params }: { params: Promise<{ group
                   >
                     {formatMoney(t.amountMinor, group.currency)}
                   </span>
+                  {t.to.id === viewer.id ? (
+                    <RemindButton groupId={group.id} person={t.from} compact className="h-8 rounded-full px-3 text-xs max-sm:px-2.5" />
+                  ) : null}
                   <SettleButton
                     groupId={group.id}
                     from={t.from}
