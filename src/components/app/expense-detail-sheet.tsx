@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Pencil, Repeat } from "lucide-react";
+import { CopyPlus, Pencil, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -22,12 +22,15 @@ export function ExpenseDetailSheet({
   expenseId,
   viewer,
   onEdit,
+  onAddAgain,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   expenseId?: string;
   viewer: ViewerLite;
   onEdit: (expenseId: string) => void;
+  /** A new expense copied from this one, dated today. */
+  onAddAgain: (expenseId: string, groupId: string) => void;
 }) {
   const [loadedExpense, setExpense] = useState<ExpenseDTO | null>(null);
   const expense = loadedExpense?.id === expenseId ? loadedExpense : null;
@@ -54,9 +57,14 @@ export function ExpenseDetailSheet({
       title="Expense"
       footer={
         e ? (
-          <Button variant="outline" className="h-11 w-full rounded-full text-[15px]" onClick={() => onEdit(e.id)}>
-            <Pencil /> Edit
-          </Button>
+          <div className="flex gap-3">
+            <Button variant="outline" className="h-11 flex-1 rounded-full text-[15px]" onClick={() => onEdit(e.id)}>
+              <Pencil /> Edit
+            </Button>
+            <Button variant="outline" className="h-11 flex-1 rounded-full text-[15px]" onClick={() => onAddAgain(e.id, e.groupId)}>
+              <CopyPlus /> Add again
+            </Button>
+          </div>
         ) : null
       }
     >

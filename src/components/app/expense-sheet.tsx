@@ -61,6 +61,7 @@ export function ExpenseSheet({
   onOpenChange,
   groupId: initialGroupId,
   expenseId,
+  copyFromId,
   groups,
   viewer,
   onDeleted,
@@ -69,6 +70,8 @@ export function ExpenseSheet({
   onOpenChange: (open: boolean) => void;
   groupId?: string;
   expenseId?: string;
+  /** "Add again": a new expense copied from this one, dated today. */
+  copyFromId?: string;
   groups: GroupLite[];
   viewer: ViewerLite;
   onDeleted?: (expenseId: string) => void;
@@ -99,15 +102,15 @@ export function ExpenseSheet({
   const [wasRecurring, setWasRecurring] = useState(false);
   const [filter, setFilter] = useState("");
   const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(!expenseId);
+  const [loaded, setLoaded] = useState(!expenseId && !copyFromId);
   const [suggestionsBy, setSuggestionsBy] = useState<Record<string, ExpenseSuggestionDTO[]>>({});
   const suggestions = groupId && !editing ? (suggestionsBy[groupId] ?? null) : null;
   const [suggesting, setSuggesting] = useState(false);
   const [active, setActive] = useState(0);
   // The amount a chip filled in, while it's unchanged: "Same as last time".
   const [prefilled, setPrefilled] = useState<string | null>(null);
-  // The group whose people a chip has already set, so loading its members doesn't replace them.
-  const chipPeopleFor = useRef<string | null>(null);
+  // The group whose people a chip or a copied expense has already set, so loading its members doesn't replace them.
+  const presetPeopleFor = useRef<string | null>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
@@ -122,7 +125,7 @@ export function ExpenseSheet({
       .then((list) => {
         if (cancelled) return;
         setMembersBy((m) => ({ ...m, [groupId]: list }));
-        if (!expenseId && chipPeopleFor.current !== groupId) setIncluded(startingPeople(groupId, list, viewer.id));
+        if (!expenseId && presetPeopleFor.current !== groupId) setIncluded(startingPeople(groupId, list, viewer.id));
       })
       .catch((e) => toast.error(e.message));
     return () => {
@@ -144,11 +147,12 @@ export function ExpenseSheet({
     };
   }, [open, groupId, expenseId, suggestionsBy]);
 
-  // The expense being edited.
+  // The expense being edited, or the one "Add again" copies: all of it but the date, the note and the monthly repeat.
+  const sourceId = expenseId ?? copyFromId;
   useEffect(() => {
-    if (!open || !expenseId) return;
+    if (!open || !sourceId) return;
     let cancelled = false;
-    api<ExpenseDTO>(`/api/expenses/${expenseId}`)
+    api<ExpenseDTO>(`/api/expenses/${sourceId}`)
       .then((e) => {
         if (cancelled) return;
         setGroupId(e.groupId);
@@ -156,7 +160,7 @@ export function ExpenseSheet({
         setDescription(e.description);
         setCategory(e.category);
         setCategoryTouched(true);
-        setDate(e.date);
+        if (expenseId) setDate(e.date);
         setPaidById(e.paidBy.id);
         setMode(e.splitMode);
         setIncluded(new Set(e.shares.map((s) => s.person.id)));
@@ -172,9 +176,11 @@ export function ExpenseSheet({
                   : "";
         }
         setValues(v);
-        setNotes(e.notes ?? "");
-        setRepeat(e.recurring);
-        setWasRecurring(e.recurring);
+        if (expenseId) {
+          setNotes(e.notes ?? "");
+          setRepeat(e.recurring);
+          setWasRecurring(e.recurring);
+        } else presetPeopleFor.current = e.groupId;
         setLoaded(true);
       })
       .catch((e) => {
@@ -184,12 +190,20 @@ export function ExpenseSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, expenseId, onOpenChange]);
+  }, [open, sourceId, expenseId, onOpenChange]);
 
-  // People who were on the expense but have since left still need to show.
+  // A copy opens with its amount selected, so typing a new one replaces it.
+  useEffect(() => {
+    if (copyFromId && loaded) amountRef.current?.select();
+  }, [copyFromId, loaded]);
+
+  // When editing, people who were on the expense but have since left still need to show. A copy leaves them out.
   const people = [...(members ?? [])];
-  if (members) for (const id of included) if (!people.some((m) => m.id === id)) people.push({ id, name: "Former member", image: null });
+  if (members && editing)
+    for (const id of included) if (!people.some((m) => m.id === id)) people.push({ id, name: "Former member", image: null });
   people.sort((a, b) => (a.id === viewer.id ? -1 : b.id === viewer.id ? 1 : 0));
+  // A copied expense's payer may have left the group since; then it's you.
+  const payerId = editing || !members || members.some((m) => m.id === paidById) ? paidById : viewer.id;
 
   const totalMinor = parseAmount(amount, currency) ?? 0;
 
@@ -227,7 +241,7 @@ export function ExpenseSheet({
     setSuggesting(false);
     if (s.paidById) setPaidById(s.paidById);
     if (s.peopleIds.length && groupId) {
-      chipPeopleFor.current = groupId;
+      presetPeopleFor.current = groupId;
       setMode(SplitMode.EQUAL);
       setValues({});
       setIncluded(new Set(s.peopleIds));
@@ -305,7 +319,7 @@ export function ExpenseSheet({
       date,
       category,
       notes: notes.trim() || null,
-      paidById,
+      paidById: payerId,
       splitMode: mode,
       people: splitInput.filter((s) => mode === SplitMode.EQUAL || (s.value ?? 0) > 0),
       repeatMonthly: repeat,
@@ -350,7 +364,7 @@ export function ExpenseSheet({
   }
 
   const visiblePeople = filter ? people.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase())) : people;
-  const payer = people.find((p) => p.id === paidById);
+  const payer = people.find((p) => p.id === payerId);
 
   const status = (() => {
     if (totalMinor <= 0) return null;
@@ -424,7 +438,8 @@ export function ExpenseSheet({
           }
         }}
       >
-        {!editing && groups.length > 1 ? (
+        {/* A copy stays in its group, like an edit: its people and split belong there. */}
+        {!editing && !copyFromId && groups.length > 1 ? (
           <div className="-mx-5 no-scrollbar flex gap-2 overflow-x-auto px-5 md:-mx-7 md:px-7">
             {groups.map((g) => (
               <button
@@ -448,8 +463,8 @@ export function ExpenseSheet({
           </div>
         ) : null}
 
-        {/* Usual: this group's most repeated expenses, or starters for a new group */}
-        {!editing && groupId && (suggestions === null || suggestions.length > 0) ? (
+        {/* Usual: this group's most repeated expenses, or starters for a new group. A copy is already filled in. */}
+        {!editing && !copyFromId && groupId && (suggestions === null || suggestions.length > 0) ? (
           <div role="group" aria-label="Usual" className="-mx-5 no-scrollbar flex gap-2 overflow-x-auto px-5 md:-mx-7 md:px-7">
             {suggestions === null
               ? Array.from({ length: 3 }).map((_, i) => <span key={i} className="h-9 w-24 shrink-0 animate-pulse rounded-full bg-muted" />)
@@ -597,7 +612,7 @@ export function ExpenseSheet({
                   >
                     <Avatar person={p} size="sm" />
                     <span className="flex-1 truncate text-left">{p.id === viewer.id ? "You" : p.name}</span>
-                    {p.id === paidById ? <Check className="size-4" /> : null}
+                    {p.id === payerId ? <Check className="size-4" /> : null}
                   </button>
                 ))}
               </PopoverContent>

@@ -38,6 +38,8 @@ async function flatWithBen(browser: Browser, isMobile: boolean) {
   const code = (await asha.getByText("/join/").textContent())!.split("/join/")[1].trim();
   await ben.goto(`/join/${code}`);
   await ben.getByRole("button", { name: "Join group" }).click();
+  // The join page shows the name too; landing on the group's page means he's in.
+  await expect(ben).toHaveURL(new RegExp(`/groups/${groupId}$`));
   await expect(ben.getByRole("heading", { name })).toBeVisible();
   return { asha, groupId };
 }
@@ -213,4 +215,89 @@ test("suggestions API: members only, starters at first, never deleted expenses",
   const deleted = await add("Scuba deposit");
   expect((await asha.delete(`/api/expenses/${deleted}`)).status()).toBe(200);
   expect(await descriptions()).toEqual(["Beach shack"]);
+});
+
+test("Add again copies an expense, dated today, with its amount ready to retype", async ({ browser, isMobile }) => {
+  const { asha, groupId } = await flatWithBen(browser, isMobile);
+  const panel = sheet(asha);
+  const popover = asha.locator("[data-slot=popover-content]");
+
+  // Ben paid 600 for a night out: Asha 1 share, Ben 2. Back-dated, with a note.
+  await newExpense(asha, groupId, isMobile);
+  const today = await panel.getByLabel("Date").inputValue();
+  await asha.getByLabel("Amount").fill("600");
+  await asha.getByLabel("Description").fill("Saturday plan");
+  await panel.getByRole("button", { name: /^Category:/ }).click();
+  await popover.getByRole("button", { name: "Fun", exact: true }).click();
+  await asha.keyboard.press("Escape");
+  await panel.getByRole("button", { name: /Paid by/ }).click();
+  await popover.getByRole("button", { name: /Ben Thomas/ }).click();
+  await asha.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Shares", exact: true }).click();
+  await panel.getByRole("button", { name: "More shares for Ben Thomas" }).click();
+  await panel.getByLabel("Date").fill("2026-01-15");
+  await panel.getByPlaceholder("Note").fill("Bring snacks");
+  await asha.getByRole("button", { name: /^Save/ }).click();
+  await expect(panel).toHaveCount(0);
+
+  await asha.getByText("Saturday plan").click();
+  await asha.getByRole("button", { name: "Add again" }).click();
+
+  // Everything comes back but the date and the note; the amount is selected.
+  const amount = panel.getByLabel("Amount", { exact: true });
+  await expect(amount).toHaveValue("600");
+  await expect(amount).toBeFocused();
+  expect(await amount.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 3]);
+  await expect(panel.getByLabel("Description")).toHaveValue("Saturday plan");
+  await expect(panel.getByRole("button", { name: "Category: Fun" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Paid by Ben/ })).toBeVisible();
+  await expect(panel.getByRole("listitem").filter({ hasText: "Ben Thomas" })).toContainText("₹400");
+  await expect(panel.getByLabel("Date")).toHaveValue(today);
+  await expect(panel.getByPlaceholder("Note")).toHaveValue("");
+  await expect(panel.getByRole("group", { name: "Usual" })).toHaveCount(0);
+
+  // Typing replaces the amount; the shares carry over to the new total.
+  await asha.keyboard.type("750");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Ben Thomas" })).toContainText("₹500");
+  await asha.getByRole("button", { name: /^Save/ }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(asha.getByRole("button", { name: /Saturday plan/ })).toHaveCount(2);
+  await expect(asha.getByRole("button", { name: /Saturday plan.*₹750/ })).toBeVisible();
+});
+
+test("Add again leaves out someone who has since left, and you pay instead", async ({ browser, isMobile }) => {
+  test.skip(isMobile, "Set up through the API; once is enough");
+  const { asha, groupId } = await flatWithBen(browser, isMobile);
+  const ashaApi = await api(browser, "asha");
+  const benApi = await api(browser, "ben");
+  const people = (await (await ashaApi.get(`/api/groups/${groupId}/members`)).json()) as { id: string; name: string }[];
+  const ashaId = people.find((p) => p.name === "Asha Rao")!.id;
+  const benId = people.find((p) => p.name === "Ben Thomas")!.id;
+
+  // Each pays 600 split between both, so Ben owes nothing and can leave.
+  const split = (description: string, paidById: string) => ({
+    description,
+    amountMinor: 60000,
+    date: "2026-01-15",
+    category: "TRANSPORT",
+    paidById,
+    splitMode: "EQUAL",
+    people: [{ userId: ashaId }, { userId: benId }],
+  });
+  expect((await ashaApi.post(`/api/groups/${groupId}/expenses`, { data: split("Fuel", ashaId) })).status()).toBe(201);
+  expect((await benApi.post(`/api/groups/${groupId}/expenses`, { data: split("Cab home", benId) })).status()).toBe(201);
+  expect((await benApi.delete(`/api/groups/${groupId}/members/${benId}`)).status()).toBe(200);
+
+  await asha.goto(`/groups/${groupId}`);
+  await asha.getByText("Cab home").click();
+  await asha.getByRole("button", { name: "Add again" }).click();
+
+  const panel = sheet(asha);
+  await expect(panel.getByLabel("Amount", { exact: true })).toHaveValue("600");
+  await expect(panel.getByRole("button", { name: /Paid by you/ })).toBeVisible();
+  await expect(panel.getByText("Ben Thomas")).toHaveCount(0);
+  await expect(panel.getByText("1 person")).toBeVisible();
+  await asha.getByRole("button", { name: /^Save/ }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(asha.getByRole("button", { name: /Cab home/ })).toHaveCount(2);
 });

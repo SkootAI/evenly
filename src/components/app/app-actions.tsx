@@ -16,7 +16,7 @@ export type ViewerLite = { id: string; name: string; image: string | null; timez
 type Actions = {
   viewer: ViewerLite;
   groups: GroupLite[];
-  openExpense: (opts?: { groupId?: string; expenseId?: string }) => void;
+  openExpense: (opts?: { groupId?: string; expenseId?: string; copyFromId?: string }) => void;
   openExpenseDetail: (expenseId: string) => void;
   openSettle: (opts: SettleOptions) => void;
   openGroup: (group?: EditableGroup) => void;
@@ -48,7 +48,10 @@ export function AppActionsProvider({
   children: React.ReactNode;
 }) {
   // Each open gets a fresh key, so a sheet starts clean without resetting state in effects.
-  const [expense, setExpense] = useState<{ open: boolean; key: number; groupId?: string; expenseId?: string }>({ open: false, key: 0 });
+  const [expense, setExpense] = useState<{ open: boolean; key: number; groupId?: string; expenseId?: string; copyFromId?: string }>({
+    open: false,
+    key: 0,
+  });
   const [detail, setDetail] = useState<{ open: boolean; expenseId?: string }>({ open: false });
   const [settle, setSettle] = useState<{ open: boolean; key: number; options: SettleOptions | null }>({
     open: false,
@@ -58,7 +61,7 @@ export function AppActionsProvider({
   const [group, setGroup] = useState<{ open: boolean; key: number; group?: EditableGroup }>({ open: false, key: 0 });
   const [search, setSearch] = useState(false);
 
-  const openExpense = useCallback((opts?: { groupId?: string; expenseId?: string }) => {
+  const openExpense = useCallback((opts?: { groupId?: string; expenseId?: string; copyFromId?: string }) => {
     setDetail((d) => ({ ...d, open: false }));
     setExpense((s) => ({ open: true, key: s.key + 1, ...opts }));
   }, []);
@@ -102,6 +105,7 @@ export function AppActionsProvider({
         onOpenChange={(open) => setExpense((s) => ({ ...s, open }))}
         groupId={expense.groupId}
         expenseId={expense.expenseId}
+        copyFromId={expense.copyFromId}
         groups={groups}
         viewer={viewer}
       />
@@ -111,6 +115,7 @@ export function AppActionsProvider({
         expenseId={detail.expenseId}
         viewer={viewer}
         onEdit={(expenseId) => openExpense({ expenseId })}
+        onAddAgain={(copyFromId, groupId) => openExpense({ copyFromId, groupId })}
       />
       <SettleSheet
         key={`settle-${settle.key}`}
