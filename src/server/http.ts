@@ -42,4 +42,18 @@ export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T>
   return schema.parse(body);
 }
 
+/** Like `parseBody`, for an uploaded form. The size is checked from the header, so an oversized body is never read into memory. */
+export async function parseForm<T>(req: Request, schema: ZodType<T>, limit: { bytes: number; message: string }): Promise<T> {
+  const length = req.headers.get("content-length");
+  if (length === null) throw new HttpError(411, "Content-Length is required");
+  if (Number(length) > limit.bytes) throw new HttpError(413, limit.message);
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw badRequest("Invalid form data");
+  }
+  return schema.parse(Object.fromEntries(form));
+}
+
 export const ok = <T>(data: T, status = 200) => NextResponse.json(data, { status });

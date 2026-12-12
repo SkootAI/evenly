@@ -14,6 +14,7 @@ export function ResponsiveSheet({
   footer,
   className,
   wide,
+  onEscapeKeyDown,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -22,12 +23,15 @@ export function ResponsiveSheet({
   footer?: React.ReactNode;
   className?: string;
   wide?: boolean;
+  /** Call `event.preventDefault()` to keep the sheet open, e.g. when Escape should only close a list inside it. */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }) {
   const desktop = useIsDesktop();
   if (desktop) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
+          onEscapeKeyDown={onEscapeKeyDown}
           className={cn(
             "flex max-h-[min(88vh,820px)] flex-col gap-0 overflow-hidden rounded-3xl border border-border bg-card p-0 shadow-soft ring-0",
             wide ? "sm:max-w-xl" : "sm:max-w-md",
@@ -45,6 +49,7 @@ export function ResponsiveSheet({
   return (
     <Drawer open={open} onOpenChange={onOpenChange} repositionInputs={false}>
       <DrawerContent
+        onEscapeKeyDown={onEscapeKeyDown}
         className={cn(
           "max-h-[92dvh] rounded-t-[1.75rem] border-border bg-card data-[vaul-drawer-direction=bottom]:max-h-[92dvh]",
           className,

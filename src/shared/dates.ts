@@ -1,5 +1,5 @@
 import { TZDate } from "@date-fns/tz";
-import { format, isSameYear } from "date-fns";
+import { format, getISOWeek, getISOWeekYear, isSameYear } from "date-fns";
 
 /** Calendar dates (expense and settlement dates) are stored as UTC midnight. */
 export function dateOnly(value: string): Date {
@@ -32,4 +32,10 @@ export function formatTime(date: Date, timezone: string, pattern = "d MMM, h:mm 
 
 export function dayKey(date: Date, timezone: string): string {
   return format(new TZDate(date, timezone), "yyyy-MM-dd");
+}
+
+/** The ISO week (Monday to Sunday) a moment falls in, in a timezone, e.g. "2026-W50". */
+export function isoWeekKey(date: Date, timezone: string): string {
+  const d = new TZDate(date, timezone);
+  return `${getISOWeekYear(d)}-W${String(getISOWeek(d)).padStart(2, "0")}`;
 }

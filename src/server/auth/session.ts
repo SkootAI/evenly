@@ -14,6 +14,7 @@ export type Viewer = {
   timezone: string;
   currency: string;
   digestEnabled: boolean;
+  remindersEnabled: boolean;
 };
 
 export const getViewer = cache(async (): Promise<Viewer | null> => {
@@ -29,6 +30,7 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     timezone: user.timezone,
     currency: user.currency,
     digestEnabled: user.digestEnabled,
+    remindersEnabled: user.remindersEnabled,
   };
 });
 

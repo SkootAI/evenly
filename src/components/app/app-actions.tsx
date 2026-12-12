@@ -8,7 +8,7 @@ import { ExpenseDetailSheet } from "./expense-detail-sheet";
 import { SettleSheet, type SettleOptions } from "./settle-sheet";
 import { GroupSheet, type EditableGroup } from "./group-sheet";
 import { CommandMenu } from "./command-menu";
-import type { PersonDTO } from "@/shared/contracts";
+import type { ExpenseDTO, PersonDTO } from "@/shared/contracts";
 
 export type GroupLite = { id: string; name: string; emoji: string; currency: string; kind: GroupKind };
 export type ViewerLite = { id: string; name: string; image: string | null; timezone: string; currency: string };
@@ -16,7 +16,7 @@ export type ViewerLite = { id: string; name: string; image: string | null; timez
 type Actions = {
   viewer: ViewerLite;
   groups: GroupLite[];
-  openExpense: (opts?: { groupId?: string; expenseId?: string }) => void;
+  openExpense: (opts?: { groupId?: string; expenseId?: string; copyFrom?: ExpenseDTO }) => void;
   openExpenseDetail: (expenseId: string) => void;
   openSettle: (opts: SettleOptions) => void;
   openGroup: (group?: EditableGroup) => void;
@@ -48,7 +48,10 @@ export function AppActionsProvider({
   children: React.ReactNode;
 }) {
   // Each open gets a fresh key, so a sheet starts clean without resetting state in effects.
-  const [expense, setExpense] = useState<{ open: boolean; key: number; groupId?: string; expenseId?: string }>({ open: false, key: 0 });
+  const [expense, setExpense] = useState<{ open: boolean; key: number; groupId?: string; expenseId?: string; copyFrom?: ExpenseDTO }>({
+    open: false,
+    key: 0,
+  });
   const [detail, setDetail] = useState<{ open: boolean; expenseId?: string }>({ open: false });
   const [settle, setSettle] = useState<{ open: boolean; key: number; options: SettleOptions | null }>({
     open: false,
@@ -58,10 +61,12 @@ export function AppActionsProvider({
   const [group, setGroup] = useState<{ open: boolean; key: number; group?: EditableGroup }>({ open: false, key: 0 });
   const [search, setSearch] = useState(false);
 
-  const openExpense = useCallback((opts?: { groupId?: string; expenseId?: string }) => {
+  const openExpense = useCallback((opts?: { groupId?: string; expenseId?: string; copyFrom?: ExpenseDTO }) => {
     setDetail((d) => ({ ...d, open: false }));
     setExpense((s) => ({ open: true, key: s.key + 1, ...opts }));
   }, []);
+  // Stable, because the sheet loads the expense again, over any edits, when this changes.
+  const setExpenseOpen = useCallback((open: boolean) => setExpense((s) => ({ ...s, open })), []);
   const openExpenseDetail = useCallback((expenseId: string) => setDetail({ open: true, expenseId }), []);
   const openSettle = useCallback((options: SettleOptions) => setSettle((s) => ({ open: true, key: s.key + 1, options })), []);
   const openGroup = useCallback((g?: EditableGroup) => setGroup((s) => ({ open: true, key: s.key + 1, group: g })), []);
@@ -99,9 +104,10 @@ export function AppActionsProvider({
       <ExpenseSheet
         key={`expense-${expense.key}`}
         open={expense.open}
-        onOpenChange={(open) => setExpense((s) => ({ ...s, open }))}
+        onOpenChange={setExpenseOpen}
         groupId={expense.groupId}
         expenseId={expense.expenseId}
+        copyFrom={expense.copyFrom}
         groups={groups}
         viewer={viewer}
       />
@@ -111,6 +117,7 @@ export function AppActionsProvider({
         expenseId={detail.expenseId}
         viewer={viewer}
         onEdit={(expenseId) => openExpense({ expenseId })}
+        onAddAgain={(copyFrom) => openExpense({ copyFrom, groupId: copyFrom.groupId })}
       />
       <SettleSheet
         key={`settle-${settle.key}`}

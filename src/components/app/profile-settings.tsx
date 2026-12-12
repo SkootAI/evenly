@@ -102,6 +102,13 @@ export function ProfileSettings({ viewer }: { viewer: Viewer }) {
               onCheckedChange={(digestEnabled) => update({ digestEnabled }, digestEnabled ? "You'll get it on the 1st" : "Turned off")}
             />
           </Row>
+          <Row label="Reminder emails">
+            <Switch
+              aria-label="Reminder emails"
+              defaultChecked={viewer.remindersEnabled}
+              onCheckedChange={(remindersEnabled) => update({ remindersEnabled }, remindersEnabled ? "Reminders on" : "Turned off")}
+            />
+          </Row>
           <Row label="Appearance">
             <div className="flex rounded-full bg-muted p-1">
               {[

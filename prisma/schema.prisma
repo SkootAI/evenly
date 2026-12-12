@@ -18,6 +18,7 @@ model User {
   timezone      String    @default("Asia/Kolkata")
   currency      String    @default("INR")
   digestEnabled Boolean   @default(true)
+  remindersEnabled Boolean @default(true)
   createdAt     DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
   sessions      Session[]
@@ -34,6 +35,9 @@ model User {
   recurringPaid     RecurringRule[]  @relation("RecurringPaidBy")
   recurringCreated  RecurringRule[]  @relation("RecurringCreatedBy")
   activity          ActivityEvent[]
+  emailsReceived    EmailSend[]      @relation("EmailSendTo")
+  emailsSent        EmailSend[]      @relation("EmailSendFrom")
+  receiptScans      ReceiptScan[]
 
   @@map("user")
 }
@@ -152,6 +156,7 @@ model Group {
   settlements Settlement[]
   recurring   RecurringRule[]
   activity    ActivityEvent[]
+  emailSends  EmailSend[]
 
   @@map("group")
 }
@@ -283,4 +288,46 @@ model ActivityEvent {
 
   @@index([groupId, createdAt(sort: Desc)])
   @@map("activity_event")
+}
+
+enum EmailKind {
+  NUDGE
+  WEEKLY_REMINDER
+}
+
+/// An email that must go out at most once. The row is claimed (unique dedupeKey) before sending
+/// and removed again if the send fails, so a retry never sends twice.
+model EmailSend {
+  id        String    @id @default(cuid())
+  kind      EmailKind
+  dedupeKey String    @unique
+  userId    String
+  user      User      @relation("EmailSendTo", fields: [userId], references: [id], onDelete: Cascade)
+  groupId   String?
+  group     Group?    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  senderId  String?
+  sender    User?     @relation("EmailSendFrom", fields: [senderId], references: [id], onDelete: SetNull)
+  sentAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([groupId])
+  @@index([senderId])
+  @@map("email_send")
+}
+
+/// One call to the receipt reader, for the daily cap and to see what scanning costs. Never holds the file or
+/// anything read from it. The row is written before the call, so scans sent at the same time still count.
+model ReceiptScan {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  model        String
+  ok           Boolean  @default(false)
+  inputTokens  Int?
+  outputTokens Int?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@map("receipt_scan")
 }
