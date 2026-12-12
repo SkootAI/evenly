@@ -97,6 +97,47 @@ test("remind someone who owes you, once a day", async ({ browser, isMobile, requ
   await expect(ben.getByRole("button", { name: "Remind" })).toHaveCount(0);
 });
 
+test("email links open the right page, signed in or out", async ({ browser, isMobile, request }) => {
+  test.skip(isMobile, "Link check; once is enough");
+  const asha = await as(browser, "asha", false);
+  const ben = await as(browser, "ben", false);
+  await setReminders(ben, true);
+  const group = await benOwesAsha(asha, ben);
+  const newest = async (text: RegExp) => {
+    let found = "";
+    await expect
+      .poll(async () => {
+        const { messages } = await (await request.get(inbox(BEN))).json();
+        if (!messages?.length) return "";
+        const { Text } = await (await request.get(`${MAILPIT}/api/v1/message/${messages[0].ID}`)).json();
+        return (found = (Text as string).match(text)?.[0] ?? "");
+      })
+      .not.toBe("");
+    return found;
+  };
+  await request.delete(inbox(BEN));
+  expect((await asha.request.post(`/api/groups/${group.id}/reminders`, { data: { toUserId: group.benId } })).ok()).toBe(true);
+  const settle = await newest(/http\S+\/balances/);
+  const turnOff = await newest(/http\S+\/settings/);
+
+  for (const [link, path] of [
+    [settle, `/groups/${group.id}/balances`],
+    [turnOff, "/settings"],
+  ]) {
+    await ben.goto(link);
+    await expect(ben).toHaveURL(path);
+
+    const signedOut = await (await browser.newContext()).newPage();
+    await signedOut.goto(link);
+    await request.delete(inbox(BEN));
+    await signedOut.getByLabel("Email").fill(BEN);
+    await signedOut.getByRole("button", { name: "Continue with email" }).click();
+    await signedOut.goto(await newest(/http\S+magic-link\/verify\S+/));
+    await expect(signedOut).toHaveURL(path);
+    await signedOut.context().close();
+  }
+});
+
 test("remind checks who owes whom and who is asking", async ({ browser, isMobile, request }) => {
   test.skip(isMobile, "API check; once is enough");
   const asha = await as(browser, "asha", false);

@@ -15,14 +15,18 @@ async function main() {
 
   await boss.createQueue(QUEUES.recurring, { retryLimit: 3, retryDelay: 60, expireInSeconds: 15 * 60 });
   await boss.createQueue(QUEUES.digest, { retryLimit: 2, retryDelay: 300, expireInSeconds: 60 * 60 });
-  await boss.createQueue(QUEUES.reminders, { retryLimit: 2, retryDelay: 300, expireInSeconds: 60 * 60 });
+  // Retries slow down from minutes to hourly and go on for about nine hours, so a mail outage doesn't cost the week.
+  const reminders = { retryLimit: 12, retryDelay: 300, retryBackoff: true, retryDelayMax: 60 * 60, expireInSeconds: 60 * 60 };
+  await boss.createQueue(QUEUES.reminders, reminders);
+  // createQueue leaves a queue that already exists as it was.
+  await boss.updateQueue(QUEUES.reminders, reminders);
 
   // Recurring expenses: hourly, so a new day is picked up soon after midnight in India.
   await boss.schedule(QUEUES.recurring, "5 * * * *", null, { tz: "Asia/Kolkata" });
   // Digest: 9am on the 1st.
   await boss.schedule(QUEUES.digest, "0 9 1 * *", null, { tz: "Asia/Kolkata" });
-  // Settle-up reminders: 10am on Mondays.
-  await boss.schedule(QUEUES.reminders, "0 10 * * 1", null, { tz: "Asia/Kolkata" });
+  // Settle-up reminders: 10am on Mondays, or once a worker is back if none was running then.
+  await boss.schedule(QUEUES.reminders, "0 10 * * 1", null, { tz: "Asia/Kolkata", missed: "once" });
 
   await boss.work(QUEUES.recurring, async () => {
     await recurringService.runDue(new Date(`${todayIn("Asia/Kolkata")}T00:00:00Z`), log);

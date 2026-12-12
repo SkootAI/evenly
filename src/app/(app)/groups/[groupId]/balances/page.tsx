@@ -34,8 +34,13 @@ export default async function BalancesPage({ params }: { params: Promise<{ group
           <div className="space-y-3">
             {transfers.slice(0, 40).map((t) => {
               const involved = t.from.id === viewer.id || t.to.id === viewer.id;
+              const owed = t.to.id === viewer.id;
               return (
-                <Card key={`${t.from.id}-${t.to.id}`} className={cn("flex items-center gap-3 p-4", involved && "border-foreground/20")}>
+                // With two buttons the names don't fit beside them on phones, so the buttons go on a second line there.
+                <Card
+                  key={`${t.from.id}-${t.to.id}`}
+                  className={cn("flex items-center gap-3 p-4", owed && "max-sm:flex-wrap", involved && "border-foreground/20")}
+                >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <Avatar person={t.from} size="sm" />
                     <span className="truncate text-sm">{name(t.from)}</span>
@@ -43,24 +48,22 @@ export default async function BalancesPage({ params }: { params: Promise<{ group
                     <Avatar person={t.to} size="sm" />
                     <span className="truncate text-sm">{name(t.to)}</span>
                   </div>
-                  <span
-                    className={cn("tabular text-[15px]", t.to.id === viewer.id ? "text-owed" : t.from.id === viewer.id ? "text-owe" : "")}
-                  >
+                  <span className={cn("tabular text-[15px]", owed ? "text-owed" : involved ? "text-owe" : "")}>
                     {formatMoney(t.amountMinor, group.currency)}
                   </span>
-                  {t.to.id === viewer.id ? (
-                    <RemindButton groupId={group.id} person={t.from} compact className="h-8 rounded-full px-3 text-xs max-sm:px-2.5" />
-                  ) : null}
-                  <SettleButton
-                    groupId={group.id}
-                    from={t.from}
-                    to={t.to}
-                    amountMinor={t.amountMinor}
-                    variant={involved ? "default" : "ghost"}
-                    className="h-8 rounded-full px-3 text-xs"
-                  >
-                    Settle
-                  </SettleButton>
+                  <div className={cn("flex items-center gap-3", owed && "max-sm:w-full max-sm:justify-end")}>
+                    {owed ? <RemindButton groupId={group.id} person={t.from} className="h-8 rounded-full px-3 text-xs" /> : null}
+                    <SettleButton
+                      groupId={group.id}
+                      from={t.from}
+                      to={t.to}
+                      amountMinor={t.amountMinor}
+                      variant={involved ? "default" : "ghost"}
+                      className="h-8 rounded-full px-3 text-xs"
+                    >
+                      Settle
+                    </SettleButton>
+                  </div>
                 </Card>
               );
             })}

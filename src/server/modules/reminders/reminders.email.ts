@@ -14,12 +14,17 @@ export function appUrl() {
   return (process.env.BETTER_AUTH_URL ?? "").replace(/\/$/, "");
 }
 
+/** Goes through sign-in, which sends signed-in people straight on and brings everyone else to the page afterwards. */
+function pageUrl(appUrl: string, path: string) {
+  return `${appUrl}/sign-in?next=${path}`;
+}
+
 /** "Asha reminded you: you owe ₹600 in Flat 3B", with a link to settle up and one to turn these off. */
 export function nudgeEmail(p: { senderName: string; amount: string; groupName: string; groupId: string; appUrl: string }) {
   const sender = oneLine(p.senderName);
   const group = oneLine(p.groupName);
-  const settleUrl = `${p.appUrl}/groups/${p.groupId}/balances`;
-  const settingsUrl = `${p.appUrl}/settings`;
+  const settleUrl = pageUrl(p.appUrl, `/groups/${p.groupId}/balances`);
+  const settingsUrl = pageUrl(p.appUrl, "/settings");
   const subject = `${sender} reminded you: you owe ${p.amount} in ${group}`;
   const html = `<div style="background:#f6f3ec;padding:32px"><div style="max-width:480px;margin:auto;background:#fffdf8;border:1px solid #e7e1d4;border-radius:16px;padding:32px;font-family:-apple-system,Segoe UI,sans-serif;color:#1b1a17">
 <p style="margin:0;color:#8a826f;font-size:12px;letter-spacing:.12em;text-transform:uppercase">${escape(group)}</p>
@@ -34,12 +39,12 @@ export function nudgeEmail(p: { senderName: string; amount: string; groupName: s
 
 /** The weekly settle-up email: one row per group the person owes in, each with a link to settle there. */
 export function weeklyEmail(p: { name: string; lines: WeeklyLine[]; appUrl: string }) {
-  const settingsUrl = `${p.appUrl}/settings`;
+  const settingsUrl = pageUrl(p.appUrl, "/settings");
   const rows = p.lines.map((l) => ({
     group: oneLine(`${l.group.emoji} ${l.group.name}`),
     to: l.to.map((t) => oneLine(t.name)).join(", "),
     amount: formatMoney(l.amountMinor, l.currency),
-    url: `${p.appUrl}/groups/${l.group.id}/balances`,
+    url: pageUrl(p.appUrl, `/groups/${l.group.id}/balances`),
   }));
   const subject =
     rows.length === 1 ? `Settle up: you owe ${rows[0].amount} in ${rows[0].group}` : `Settle up: you owe in ${rows.length} groups`;

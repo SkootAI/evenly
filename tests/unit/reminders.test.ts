@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CounterpartyDTO } from "@/shared/contracts";
 import { isoWeekKey } from "@/shared/dates";
+import { nudgeEmail, weeklyEmail } from "@/server/modules/reminders/reminders.email";
 import { planWeeklyReminders } from "@/server/modules/reminders/reminders.plan";
 
 type Group = CounterpartyDTO["groups"][number];
@@ -88,6 +89,27 @@ describe("planWeeklyReminders", () => {
       ]),
     );
     expect(plans.map((p) => p.user.id)).toEqual(["ben"]);
+  });
+});
+
+describe("reminder emails", () => {
+  const appUrl = "https://evenly.test";
+  const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+
+  // A direct link would lose the page for signed-out people: they'd land on the home page after signing in.
+  it("link through sign-in, so signed-out people still reach the page", () => {
+    const flat = `${appUrl}/sign-in?next=/groups/flat/balances`;
+    const trip = `${appUrl}/sign-in?next=/groups/trip/balances`;
+    const settings = `${appUrl}/sign-in?next=/settings`;
+
+    const nudge = nudgeEmail({ senderName: "Asha", amount: "₹600", groupName: "Flat", groupId: "flat", appUrl });
+    expect(hrefs(nudge.html)).toEqual([flat, settings]);
+    expect(nudge.text.match(/https\S+/g)).toEqual([flat, settings]);
+
+    const [{ lines }] = planFor([person("Asha", [group("flat", "INR", -60_000), group("trip", "INR", -10_000)])]);
+    const weekly = weeklyEmail({ name: "Ben", lines, appUrl });
+    expect(hrefs(weekly.html)).toEqual([flat, trip, settings]);
+    expect(weekly.text.match(/https\S+/g)).toEqual([flat, trip, settings]);
   });
 });
 

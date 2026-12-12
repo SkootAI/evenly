@@ -56,21 +56,8 @@ export function SettleButton({
   );
 }
 
-/**
- * Emails someone who owes the viewer in this group. The server allows one per person, per group, per day.
- * `compact` shows only the bell on phones, where the row is tight; the label stays for screen readers.
- */
-export function RemindButton({
-  groupId,
-  person,
-  compact,
-  className,
-}: {
-  groupId: string;
-  person: PersonDTO;
-  compact?: boolean;
-  className?: string;
-}) {
+/** Emails someone who owes the viewer in this group. The server allows one per person, per group, per day. */
+export function RemindButton({ groupId, person, className }: { groupId: string; person: PersonDTO; className?: string }) {
   const [sending, setSending] = useState(false);
   async function remind() {
     setSending(true);
@@ -85,7 +72,7 @@ export function RemindButton({
   }
   return (
     <Button variant="outline" onClick={remind} disabled={sending} className={className ?? "h-10 rounded-full px-4"}>
-      <Bell /> <span className={compact ? "max-sm:sr-only" : undefined}>Remind</span>
+      <Bell /> Remind
     </Button>
   );
 }
