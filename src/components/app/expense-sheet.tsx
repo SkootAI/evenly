@@ -11,17 +11,19 @@ import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import type { ExpenseDTO, ExpenseSuggestionDTO, PersonDTO } from "@/shared/contracts";
+import type { ExpenseDTO, ExpenseSuggestionDTO, PersonDTO, ReceiptDraftDTO } from "@/shared/contracts";
 import { Category, SplitMode } from "@/shared/enums";
 import { CATEGORIES, CATEGORY_META, suggestCategory } from "@/shared/categories";
 import { computeSplit } from "@/shared/split";
 import { currencySymbol, formatMoney, parseAmount, toInputString } from "@/shared/money";
 import { todayIn } from "@/shared/dates";
+import { draftToForm, fillForm, type ReceiptFields, type ReceiptForm } from "@/shared/receipt";
 import { CHIP_LIMIT, matchSuggestions, normaliseDescription } from "@/shared/suggestions";
 import { Avatar, firstName } from "./avatar";
 import { CategoryIcon } from "./category-icon";
 import { GroupTile } from "./group-tile";
 import { Kbd } from "./kbd";
+import { ReceiptScan, useIncomingFiles, useReceiptReader } from "./receipt-scan";
 import { ResponsiveSheet } from "./responsive-sheet";
 import type { GroupLite, ViewerLite } from "./app-actions";
 
@@ -128,6 +130,8 @@ export function ExpenseSheet({
   const [active, setActive] = useState<number | null>(null);
   // The amount a chip filled in, while it's unchanged: "Same as last time".
   const [prefilled, setPrefilled] = useState<string | null>(null);
+  // The last receipt read, and what it gave for this group's currency.
+  const [receipt, setReceipt] = useState<{ draft: ReceiptDraftDTO; form: ReceiptForm } | null>(null);
   // The group whose people a chip or a copied expense has already set, so loading its members doesn't replace them.
   const presetPeopleFor = useRef<string | null>(copyFrom?.groupId ?? null);
   const amountRef = useRef<HTMLInputElement>(null);
@@ -143,6 +147,37 @@ export function ExpenseSheet({
 
   const group = groups.find((g) => g.id === groupId);
   const currency = group?.currency ?? viewer.currency;
+
+  // A receipt takes a few seconds to read, and the form can change meanwhile: this is the form as it is now. An amount a chip filled in counts as blank.
+  const form: ReceiptFields = { amount: amount === prefilled ? "" : amount, date, description, category, notes };
+  const latest = useRef({ form, currency, receipt });
+  useEffect(() => {
+    latest.current = { form, currency, receipt };
+  });
+  const canScan = open && !editing && !copyFrom && !!groupId;
+  const reader = useReceiptReader(open);
+  const dragging = useIncomingFiles(canScan, scanReceipt);
+
+  /** Fills in the form from a receipt; nothing is saved until Save. */
+  async function scanReceipt(files: File[]) {
+    if (!canScan) return;
+    const before = latest.current.form;
+    const draft = await reader.read(files, groupId);
+    if (!draft) return;
+    const { form: now, currency, receipt: last } = latest.current;
+    const today = todayIn(viewer.timezone);
+    const read = draftToForm(draft, currency, today);
+    const blank = { amount: "", date: today, description: "", category: Category.OTHER, notes: "" };
+    const next = fillForm({ before, now, receipt: read.fields, previous: last?.form.fields, blank });
+    setAmount(next.amount);
+    setPrefilled(null);
+    setDate(next.date);
+    setDescription(next.description);
+    setCategory(next.category);
+    if (read.fields.category) setCategoryTouched(true);
+    setNotes(next.notes);
+    setReceipt({ draft, form: read });
+  }
 
   // Members of the chosen group. A new expense starts with the people from last time, else the defaults.
   useEffect(() => {
@@ -294,6 +329,12 @@ export function ExpenseSheet({
     // An amount you typed stays; one from a chip belongs to the group it came from.
     if (amount === prefilled) setAmount("");
     setPrefilled(null);
+    // A receipt's amount only fits a group in its own currency.
+    if (receipt) {
+      const read = draftToForm(receipt.draft, groups.find((g) => g.id === id)?.currency ?? viewer.currency, todayIn(viewer.timezone));
+      if (amount === (receipt.form.fields.amount ?? "")) setAmount(read.fields.amount ?? "");
+      setReceipt({ ...receipt, form: read });
+    }
     if (membersBy[id]) setIncluded(startingPeople(id, membersBy[id], viewer.id));
   }
 
@@ -533,6 +574,17 @@ export function ExpenseSheet({
             <p className="text-center text-xs text-muted-foreground">Same as last time</p>
           ) : null}
         </div>
+
+        {canScan ? (
+          <ReceiptScan
+            reading={reader.reading}
+            dragging={dragging}
+            filled={!!receipt && Object.keys(receipt.form.fields).length > 0}
+            messages={[...(reader.problem ? [reader.problem] : []), ...(receipt?.form.warnings ?? [])]}
+            onFiles={scanReceipt}
+            onCancel={reader.cancel}
+          />
+        ) : null}
 
         <div className="space-y-3">
           <div className="flex items-center gap-3">

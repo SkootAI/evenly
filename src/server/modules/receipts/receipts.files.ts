@@ -1,7 +1,7 @@
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+import { MAX_RECEIPT_BYTES } from "@/shared/receipt";
+
 /** The file plus the rest of the form around it. */
-export const MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 16 * 1024;
-export const TOO_LARGE = "That file is too large. The limit is 5 MB.";
+export const MAX_UPLOAD_BYTES = MAX_RECEIPT_BYTES + 16 * 1024;
 
 export type ReceiptFileType = "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
 

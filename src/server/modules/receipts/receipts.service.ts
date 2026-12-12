@@ -1,9 +1,10 @@
 import { badRequest, HttpError } from "@/server/http";
 import type { Viewer } from "@/server/auth/session";
 import type { ReceiptDraftDTO } from "@/shared/contracts";
+import { MAX_RECEIPT_BYTES, RECEIPT_TOO_LARGE } from "@/shared/receipt";
 import { groupsService } from "@/server/modules/groups/groups.service";
 import { readReceipt, receiptReader, ReceiptReadError } from "./receipts.extractor";
-import { MAX_FILE_BYTES, sniffType, TOO_LARGE } from "./receipts.files";
+import { sniffType } from "./receipts.files";
 import { receiptsRepository } from "./receipts.repository";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,7 +41,7 @@ export const receiptsService = {
   /** Reads a receipt into a draft for the expense form. The file stays in memory: it is never stored or logged, and neither is the draft. */
   async extract(groupId: string, file: File, viewer: Viewer, cancelled: AbortSignal): Promise<ReceiptDraftDTO> {
     await groupsService.requireMember(groupId, viewer.id);
-    if (file.size > MAX_FILE_BYTES) throw new HttpError(413, TOO_LARGE);
+    if (file.size > MAX_RECEIPT_BYTES) throw new HttpError(413, RECEIPT_TOO_LARGE);
     const bytes = await file.bytes();
     const type = sniffType(bytes);
     if (!type) throw badRequest("Use a JPEG, PNG or WebP photo, or a PDF");
