@@ -1,21 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, Minus, Plus, Repeat, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Command, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import type { ExpenseDTO, PersonDTO } from "@/shared/contracts";
+import type { ExpenseDTO, ExpenseSuggestionDTO, PersonDTO } from "@/shared/contracts";
 import { Category, SplitMode } from "@/shared/enums";
 import { CATEGORIES, CATEGORY_META, suggestCategory } from "@/shared/categories";
 import { computeSplit } from "@/shared/split";
 import { currencySymbol, formatMoney, parseAmount, toInputString } from "@/shared/money";
 import { todayIn } from "@/shared/dates";
+import { CHIP_LIMIT, matchSuggestions, normaliseDescription } from "@/shared/suggestions";
 import { Avatar, firstName } from "./avatar";
 import { CategoryIcon } from "./category-icon";
 import { GroupTile } from "./group-tile";
@@ -31,8 +33,39 @@ const MODES: { mode: SplitMode; label: string }[] = [
 ];
 
 const LAST_GROUP_KEY = "evenly:last-group";
+const lastPeopleKey = (groupId: string) => `evenly:last-people:${groupId}`;
+/** Saved in place of a list when an expense had the whole group on it, so people who join later are on the next one. */
+const EVERYONE = "everyone";
+
+/** The description dropdown's value when no option is highlighted. An empty one would make cmdk highlight the first. */
+const NO_OPTION = "\0";
 
 type Values = Record<string, string>;
+
+/** Who a new expense starts with: the people from last time in this group who are still members, else everyone (just you in big groups). */
+function startingPeople(groupId: string, members: PersonDTO[], viewerId: string): Set<string> {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(lastPeopleKey(groupId)) ?? "null");
+  } catch {}
+  const current = new Set(members.map((m) => m.id));
+  if (saved === EVERYONE) return current;
+  const remembered = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string" && current.has(id)) : [];
+  if (remembered.length) return new Set(remembered);
+  return new Set(members.length > 12 ? [viewerId] : members.map((m) => m.id));
+}
+
+/** Each person's part of an unequal split as its input shows it. `parts` are minor units, basis points or shares, by mode. */
+function splitTexts(mode: SplitMode, parts: Record<string, number>, currency: string): Values {
+  if (mode === SplitMode.EQUAL) return {};
+  const text = (n: number) => (mode === SplitMode.EXACT ? toInputString(n, currency) : String(mode === SplitMode.PERCENT ? n / 100 : n));
+  return Object.fromEntries(Object.entries(parts).map(([id, n]) => [id, text(n)]));
+}
+
+/** A saved expense's split, for the inputs. Exact amounts have no weight: the amount is what was entered. */
+function splitTextsOf(e: ExpenseDTO): Values {
+  return splitTexts(e.splitMode, Object.fromEntries(e.shares.map((s) => [s.person.id, s.weight ?? s.amountMinor])), e.currency);
+}
 
 function parsePercent(text: string): number | null {
   if (text.trim() === "") return 0;
@@ -46,6 +79,7 @@ export function ExpenseSheet({
   onOpenChange,
   groupId: initialGroupId,
   expenseId,
+  copyFrom,
   groups,
   viewer,
   onDeleted,
@@ -54,6 +88,8 @@ export function ExpenseSheet({
   onOpenChange: (open: boolean) => void;
   groupId?: string;
   expenseId?: string;
+  /** "Add again": a new expense copied from this one, all but the date, the note and the monthly repeat. */
+  copyFrom?: ExpenseDTO;
   groups: GroupLite[];
   viewer: ViewerLite;
   onDeleted?: (expenseId: string) => void;
@@ -70,26 +106,45 @@ export function ExpenseSheet({
   });
   const [membersBy, setMembersBy] = useState<Record<string, PersonDTO[]>>({});
   const members = groupId ? (membersBy[groupId] ?? null) : null;
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<Category>(Category.OTHER);
-  const [categoryTouched, setCategoryTouched] = useState(false);
+  const [amount, setAmount] = useState(() => (copyFrom ? toInputString(copyFrom.amountMinor, copyFrom.currency) : ""));
+  const [description, setDescription] = useState(copyFrom?.description ?? "");
+  const [category, setCategory] = useState<Category>(copyFrom?.category ?? Category.OTHER);
+  const [categoryTouched, setCategoryTouched] = useState(!!copyFrom);
   const [date, setDate] = useState(() => todayIn(viewer.timezone));
-  const [paidById, setPaidById] = useState(viewer.id);
-  const [mode, setMode] = useState<SplitMode>(SplitMode.EQUAL);
-  const [included, setIncluded] = useState<Set<string>>(new Set());
-  const [values, setValues] = useState<Values>({});
+  const [paidById, setPaidById] = useState(copyFrom?.paidBy.id ?? viewer.id);
+  const [mode, setMode] = useState<SplitMode>(copyFrom?.splitMode ?? SplitMode.EQUAL);
+  const [included, setIncluded] = useState<Set<string>>(() => new Set(copyFrom?.shares.map((s) => s.person.id)));
+  const [values, setValues] = useState<Values>(() => (copyFrom ? splitTextsOf(copyFrom) : {}));
   const [notes, setNotes] = useState("");
   const [repeat, setRepeat] = useState(false);
   const [wasRecurring, setWasRecurring] = useState(false);
   const [filter, setFilter] = useState("");
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(!expenseId);
+  const [suggestionsBy, setSuggestionsBy] = useState<Record<string, ExpenseSuggestionDTO[]>>({});
+  const suggestions = groupId && !editing ? (suggestionsBy[groupId] ?? null) : null;
+  const [suggesting, setSuggesting] = useState(false);
+  // The dropdown option you moved to; null until you do.
+  const [active, setActive] = useState<number | null>(null);
+  // The amount a chip filled in, while it's unchanged: "Same as last time".
+  const [prefilled, setPrefilled] = useState<string | null>(null);
+  // The group whose people a chip or a copied expense has already set, so loading its members doesn't replace them.
+  const presetPeopleFor = useRef<string | null>(copyFrom?.groupId ?? null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  // A copy opens with its amount selected, so typing a new one replaces it.
+  const attachAmount = useCallback(
+    (el: HTMLInputElement | null) => {
+      amountRef.current = el;
+      if (copyFrom) el?.select();
+    },
+    [copyFrom],
+  );
+  const listId = useId();
 
   const group = groups.find((g) => g.id === groupId);
   const currency = group?.currency ?? viewer.currency;
 
-  // Members of the chosen group. Big groups start with just you; small ones with everyone.
+  // Members of the chosen group. A new expense starts with the people from last time, else the defaults.
   useEffect(() => {
     if (!open || !groupId || membersBy[groupId]) return;
     let cancelled = false;
@@ -97,13 +152,27 @@ export function ExpenseSheet({
       .then((list) => {
         if (cancelled) return;
         setMembersBy((m) => ({ ...m, [groupId]: list }));
-        if (!expenseId) setIncluded(new Set(list.length > 12 ? [viewer.id] : list.map((m) => m.id)));
+        if (!expenseId && presetPeopleFor.current !== groupId) setIncluded(startingPeople(groupId, list, viewer.id));
       })
       .catch((e) => toast.error(e.message));
     return () => {
       cancelled = true;
     };
   }, [open, groupId, membersBy, expenseId, viewer.id]);
+
+  // What this group usually adds, for the chips and the description dropdown. Without it the form still works, so a failure just shows none.
+  useEffect(() => {
+    if (!open || !groupId || expenseId || suggestionsBy[groupId]) return;
+    let cancelled = false;
+    api<ExpenseSuggestionDTO[]>(`/api/groups/${groupId}/suggestions`)
+      .catch((): ExpenseSuggestionDTO[] => [])
+      .then((list) => {
+        if (!cancelled) setSuggestionsBy((s) => ({ ...s, [groupId]: list }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, groupId, expenseId, suggestionsBy]);
 
   // The expense being edited.
   useEffect(() => {
@@ -121,18 +190,7 @@ export function ExpenseSheet({
         setPaidById(e.paidBy.id);
         setMode(e.splitMode);
         setIncluded(new Set(e.shares.map((s) => s.person.id)));
-        const v: Values = {};
-        for (const s of e.shares) {
-          v[s.person.id] =
-            e.splitMode === SplitMode.EXACT
-              ? toInputString(s.amountMinor, e.currency)
-              : e.splitMode === SplitMode.PERCENT
-                ? String((s.weight ?? 0) / 100)
-                : e.splitMode === SplitMode.SHARES
-                  ? String(s.weight ?? 1)
-                  : "";
-        }
-        setValues(v);
+        setValues(splitTextsOf(e));
         setNotes(e.notes ?? "");
         setRepeat(e.recurring);
         setWasRecurring(e.recurring);
@@ -147,10 +205,13 @@ export function ExpenseSheet({
     };
   }, [open, expenseId, onOpenChange]);
 
-  // People who were on the expense but have since left still need to show.
+  // When editing, people who were on the expense but have since left still need to show. A copy leaves them out.
   const people = [...(members ?? [])];
-  if (members) for (const id of included) if (!people.some((m) => m.id === id)) people.push({ id, name: "Former member", image: null });
+  if (members && editing)
+    for (const id of included) if (!people.some((m) => m.id === id)) people.push({ id, name: "Former member", image: null });
   people.sort((a, b) => (a.id === viewer.id ? -1 : b.id === viewer.id ? 1 : 0));
+  // A copied expense's payer may have left the group since; then it's you.
+  const payerId = editing || !members || members.some((m) => m.id === paidById) ? paidById : viewer.id;
 
   const totalMinor = parseAmount(amount, currency) ?? 0;
 
@@ -174,6 +235,66 @@ export function ExpenseSheet({
   function onDescription(text: string) {
     setDescription(text);
     if (!categoryTouched) setCategory(suggestCategory(text) ?? Category.OTHER);
+    setSuggesting(true);
+    setActive(null);
+  }
+
+  const matches = suggesting && suggestions ? matchSuggestions(suggestions, description) : [];
+  // What Enter takes: the option you moved to, or the one you typed in full. Otherwise none, so it never swaps in a different expense.
+  const typedInFull = matches.length > 0 && normaliseDescription(matches[0].description) === normaliseDescription(description);
+  const highlighted = active !== null ? Math.min(active, matches.length - 1) : typedInFull ? 0 : -1;
+
+  /** A chip or a dropdown pick fills what it knows; nothing is saved until Save. */
+  function applySuggestion(s: ExpenseSuggestionDTO) {
+    setDescription(s.description);
+    setCategory(s.category);
+    setCategoryTouched(true);
+    setSuggesting(false);
+    if (s.paidById) setPaidById(s.paidById);
+    if (s.peopleIds.length && groupId) {
+      presetPeopleFor.current = groupId;
+      setMode(s.splitMode);
+      setValues(splitTexts(s.splitMode, s.splitValues, currency));
+      setIncluded(new Set(s.peopleIds));
+    }
+    // Leave an amount the user typed; replace one an earlier chip filled.
+    if (amount === "" || amount === prefilled) {
+      const fixed = s.fixedAmountMinor === null ? "" : toInputString(s.fixedAmountMinor, currency);
+      setAmount(fixed);
+      setPrefilled(fixed || null);
+      if (!fixed) amountRef.current?.focus();
+    }
+  }
+
+  function onDescriptionKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!matches.length || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((highlighted + 1) % matches.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive(highlighted > 0 ? highlighted - 1 : matches.length - 1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (highlighted >= 0) applySuggestion(matches[highlighted]);
+      else setSuggesting(false);
+    } else if (e.key === "Escape") {
+      setSuggesting(false);
+    }
+  }
+
+  /** Another group: its own people, split equally, and you as the payer, since the last payer may not be in it. */
+  function chooseGroup(id: string) {
+    if (id === groupId) return;
+    setGroupId(id);
+    setPaidById(viewer.id);
+    setMode(SplitMode.EQUAL);
+    setValues({});
+    presetPeopleFor.current = null;
+    // An amount you typed stays; one from a chip belongs to the group it came from.
+    if (amount === prefilled) setAmount("");
+    setPrefilled(null);
+    if (membersBy[id]) setIncluded(startingPeople(id, membersBy[id], viewer.id));
   }
 
   function switchMode(next: SplitMode) {
@@ -206,18 +327,19 @@ export function ExpenseSheet({
     setMode(next);
   }
 
-  const canSave = loaded && !!groupId && totalMinor > 0 && description.trim().length > 0 && result.ok && !saving;
+  // A new expense can skip the description; it's saved under the category's name.
+  const canSave = loaded && !!groupId && totalMinor > 0 && (!editing || description.trim().length > 0) && result.ok && !saving;
 
   async function save() {
     if (!canSave || !groupId) return;
     setSaving(true);
     const body = {
-      description: description.trim(),
+      description: description.trim() || CATEGORY_META[category].label,
       amountMinor: totalMinor,
       date,
       category,
       notes: notes.trim() || null,
-      paidById,
+      paidById: payerId,
       splitMode: mode,
       people: splitInput.filter((s) => mode === SplitMode.EQUAL || (s.value ?? 0) > 0),
       repeatMonthly: repeat,
@@ -227,6 +349,12 @@ export function ExpenseSheet({
       else await api(`/api/groups/${groupId}/expenses`, { body });
       try {
         localStorage.setItem(LAST_GROUP_KEY, groupId);
+        // Only people are remembered; the payer starts as you every time.
+        if (!editing) {
+          const ids = body.people.map((p) => p.userId);
+          const everyone = members?.every((m) => ids.includes(m.id));
+          localStorage.setItem(lastPeopleKey(groupId), JSON.stringify(everyone ? EVERYONE : ids));
+        }
       } catch {}
       toast.success(editing ? "Saved" : `${formatMoney(totalMinor, currency)} added to ${group?.name ?? "the group"}`);
       onOpenChange(false);
@@ -260,7 +388,7 @@ export function ExpenseSheet({
   }
 
   const visiblePeople = filter ? people.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase())) : people;
-  const payer = people.find((p) => p.id === paidById);
+  const payer = people.find((p) => p.id === payerId);
 
   const status = (() => {
     if (totalMinor <= 0) return null;
@@ -290,6 +418,13 @@ export function ExpenseSheet({
       onOpenChange={onOpenChange}
       title={editing ? "Edit expense" : "New expense"}
       wide
+      onEscapeKeyDown={(e) => {
+        // Escape closes the description dropdown first, then the sheet.
+        if (matches.length) {
+          e.preventDefault();
+          setSuggesting(false);
+        }
+      }}
       footer={
         <div className="flex items-center gap-3">
           {editing ? (
@@ -327,13 +462,14 @@ export function ExpenseSheet({
           }
         }}
       >
-        {!editing && groups.length > 1 ? (
+        {/* A copy stays in its group, like an edit: its people and split belong there. */}
+        {!editing && !copyFrom && groups.length > 1 ? (
           <div className="-mx-5 no-scrollbar flex gap-2 overflow-x-auto px-5 md:-mx-7 md:px-7">
             {groups.map((g) => (
               <button
                 key={g.id}
                 type="button"
-                onClick={() => setGroupId(g.id)}
+                onClick={() => chooseGroup(g.id)}
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-full border py-1 pr-3.5 pl-1 text-sm transition-colors",
                   g.id === groupId ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted",
@@ -351,20 +487,52 @@ export function ExpenseSheet({
           </div>
         ) : null}
 
+        {/* Usual: this group's most repeated expenses, or starters for a new group. A copy is already filled in. */}
+        {!editing && !copyFrom && groupId && (suggestions === null || suggestions.length > 0) ? (
+          <div role="group" aria-label="Usual" className="-mx-5 no-scrollbar flex gap-2 overflow-x-auto px-5 md:-mx-7 md:px-7">
+            {suggestions === null
+              ? Array.from({ length: 3 }).map((_, i) => <span key={i} className="h-9 w-24 shrink-0 animate-pulse rounded-full bg-muted" />)
+              : suggestions.slice(0, CHIP_LIMIT).map((s) => {
+                  const on = normaliseDescription(s.description) === normaliseDescription(description);
+                  return (
+                    <button
+                      key={s.description}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => applySuggestion(s)}
+                      className={cn(
+                        "flex h-9 shrink-0 items-center gap-1.5 rounded-full border py-1 pr-3.5 pl-1 text-sm transition-colors",
+                        on ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted",
+                      )}
+                    >
+                      <CategoryIcon category={s.category} size="sm" />
+                      <span className="max-w-40 truncate">{s.description}</span>
+                    </button>
+                  );
+                })}
+          </div>
+        ) : null}
+
         {/* Amount */}
-        <label className="flex items-baseline justify-center gap-1 py-2">
-          <span className="display text-3xl text-muted-foreground">{currencySymbol(currency)}</span>
-          <input
-            autoFocus
-            inputMode="decimal"
-            placeholder="0"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
-            aria-label="Amount"
-            className="display tabular w-full max-w-[9ch] bg-transparent text-center text-6xl outline-none placeholder:text-muted-foreground/40"
-            style={{ width: `${Math.max(1, amount.length || 1) + 0.5}ch` }}
-          />
-        </label>
+        <div>
+          <label className="flex items-baseline justify-center gap-1 py-2">
+            <span className="display text-3xl text-muted-foreground">{currencySymbol(currency)}</span>
+            <input
+              ref={attachAmount}
+              autoFocus
+              inputMode="decimal"
+              placeholder="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
+              aria-label="Amount"
+              className="display tabular w-full max-w-[9ch] bg-transparent text-center text-6xl outline-none placeholder:text-muted-foreground/40"
+              style={{ width: `${Math.max(1, amount.length || 1) + 0.5}ch` }}
+            />
+          </label>
+          {prefilled !== null && amount === prefilled ? (
+            <p className="text-center text-xs text-muted-foreground">Same as last time</p>
+          ) : null}
+        </div>
 
         <div className="space-y-3">
           <div className="flex items-center gap-3">
@@ -400,14 +568,52 @@ export function ExpenseSheet({
                 </div>
               </PopoverContent>
             </Popover>
-            <Input
-              value={description}
-              onChange={(e) => onDescription(e.target.value)}
-              placeholder="What was it for?"
-              aria-label="Description"
-              maxLength={120}
-              className="h-11 rounded-xl border-0 bg-muted px-4 text-[15px] shadow-none focus-visible:ring-2"
-            />
+            <div className="relative min-w-0 flex-1">
+              <Input
+                value={description}
+                onChange={(e) => onDescription(e.target.value)}
+                onKeyDown={onDescriptionKey}
+                onBlur={() => setSuggesting(false)}
+                placeholder={!editing && categoryTouched ? CATEGORY_META[category].label : "What was it for?"}
+                aria-label="Description"
+                role="combobox"
+                aria-expanded={matches.length > 0}
+                aria-controls={matches.length ? listId : undefined}
+                aria-autocomplete="list"
+                autoComplete="off"
+                maxLength={120}
+                className="h-11 rounded-xl border-0 bg-muted px-4 text-[15px] shadow-none focus-visible:ring-2"
+              />
+              {matches.length ? (
+                // Picks from this group's past expenses, already loaded: no request per keystroke. Mouse down keeps focus in the input.
+                // Keyed by what's typed, or cmdk highlights the first option by itself when the highlighted one stops matching.
+                <Command
+                  key={description}
+                  id={listId}
+                  label="Past expenses"
+                  shouldFilter={false}
+                  value={highlighted >= 0 ? matches[highlighted].description : NO_OPTION}
+                  onValueChange={(v) => {
+                    const i = matches.findIndex((m) => normaliseDescription(m.description) === normaliseDescription(v));
+                    if (i >= 0) setActive(i);
+                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="absolute inset-x-0 top-full z-20 mt-1 size-auto border border-border shadow-soft"
+                >
+                  <CommandList>
+                    {matches.map((s) => (
+                      <CommandItem key={s.description} value={s.description} onSelect={() => applySuggestion(s)} className="gap-2.5 py-2">
+                        <CategoryIcon category={s.category} size="sm" />
+                        <span className="min-w-0 flex-1 truncate">{s.description}</span>
+                        {s.fixedAmountMinor !== null ? (
+                          <span className="tabular text-xs text-muted-foreground">{formatMoney(s.fixedAmountMinor, currency)}</span>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandList>
+                </Command>
+              ) : null}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -432,7 +638,7 @@ export function ExpenseSheet({
                   >
                     <Avatar person={p} size="sm" />
                     <span className="flex-1 truncate text-left">{p.id === viewer.id ? "You" : p.name}</span>
-                    {p.id === paidById ? <Check className="size-4" /> : null}
+                    {p.id === payerId ? <Check className="size-4" /> : null}
                   </button>
                 ))}
               </PopoverContent>

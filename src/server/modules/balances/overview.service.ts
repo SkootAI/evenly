@@ -80,6 +80,11 @@ export const overviewService = {
     };
   },
 
+  /** Everyone the viewer owes or is owed by, with the groups it's in. For the weekly reminder. */
+  async owing(viewer: Viewer) {
+    return counterparties(viewer, await groupsService.listForViewer(viewer));
+  },
+
   async people(viewer: Viewer) {
     const groups = await groupsService.listForViewer(viewer);
     const owing = await counterparties(viewer, groups);

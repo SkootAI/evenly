@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Link2, Plus } from "lucide-react";
+import { Bell, Check, Link2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import type { PersonDTO } from "@/shared/contracts";
+import { firstName } from "@/shared/names";
 import { useAppActions } from "./app-actions";
 
 export function NewGroupButton() {
@@ -50,6 +52,27 @@ export function SettleButton({
       className={className ?? "h-10 rounded-full px-4"}
     >
       {children ?? "Settle up"}
+    </Button>
+  );
+}
+
+/** Emails someone who owes the viewer in this group. The server allows one per person, per group, per day. */
+export function RemindButton({ groupId, person, className }: { groupId: string; person: PersonDTO; className?: string }) {
+  const [sending, setSending] = useState(false);
+  async function remind() {
+    setSending(true);
+    try {
+      await api(`/api/groups/${groupId}/reminders`, { body: { toUserId: person.id } });
+      toast.success(`Reminder sent to ${firstName(person.name)}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  }
+  return (
+    <Button variant="outline" onClick={remind} disabled={sending} className={className ?? "h-10 rounded-full px-4"}>
+      <Bell /> Remind
     </Button>
   );
 }

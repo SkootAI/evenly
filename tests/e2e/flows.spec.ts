@@ -49,7 +49,7 @@ test("split an expense, see who owes, settle up", async ({ browser, isMobile }) 
     .click();
   await asha.getByLabel("Amount").fill("1200");
   await asha.getByLabel("Description").fill("Groceries");
-  await expect(asha.getByText("2 people")).toBeVisible();
+  await expect(asha.getByRole("dialog").getByText("2 people")).toBeVisible();
   await asha.getByRole("button", { name: /^Save/ }).click();
   await expect(asha.getByText("you lent")).toBeVisible();
   await expect(asha.getByText("Owed ₹600")).toBeVisible();

@@ -45,8 +45,12 @@ export const profileInput = z.object({
   timezone: z.string().min(1).max(64).optional(),
   currency: currency.optional(),
   digestEnabled: z.boolean().optional(),
+  remindersEnabled: z.boolean().optional(),
 });
 export type ProfileInput = z.infer<typeof profileInput>;
+
+export const reminderInput = z.object({ toUserId: id });
+export type ReminderInput = z.infer<typeof reminderInput>;
 
 export const expenseListQuery = z.object({
   q: z.string().trim().max(80).optional(),
@@ -102,6 +106,24 @@ export type ExpenseDTO = {
   createdBy: PersonDTO;
   createdAt: string;
   updatedAt: string;
+};
+
+/** Something a new expense can be filled in from. The sheet shows the first few as chips; its description dropdown searches them all. */
+export type ExpenseSuggestionDTO = {
+  description: string;
+  category: Category;
+  /** Who usually pays; null keeps the sheet's default payer. */
+  paidById: string | null;
+  /** Current members from the latest use, or all of them if it was split equally with everyone; empty keeps the sheet's default people. */
+  peopleIds: string[];
+  /** How the latest use was split. */
+  splitMode: SplitMode;
+  /** Each person's part of an unequal split, as `splitPersonInput` takes it. Empty when it was equal. */
+  splitValues: Record<string, number>;
+  /** Only when the last 3 amounts matched. */
+  fixedAmountMinor: number | null;
+  /** Uses among the group's recent expenses; 0 for starter suggestions. */
+  count: number;
 };
 
 export type ExpenseRowDTO = Omit<ExpenseDTO, "shares" | "notes" | "createdBy" | "createdAt" | "updatedAt"> & {
