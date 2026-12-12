@@ -37,6 +37,7 @@ model User {
   activity          ActivityEvent[]
   emailsReceived    EmailSend[]      @relation("EmailSendTo")
   emailsSent        EmailSend[]      @relation("EmailSendFrom")
+  receiptScans      ReceiptScan[]
 
   @@map("user")
 }
@@ -313,4 +314,20 @@ model EmailSend {
   @@index([groupId])
   @@index([senderId])
   @@map("email_send")
+}
+
+/// One call to the receipt reader, for the daily cap and to see what scanning costs. Never holds the file or
+/// anything read from it. The row is written before the call, so scans sent at the same time still count.
+model ReceiptScan {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  model        String
+  ok           Boolean  @default(false)
+  inputTokens  Int?
+  outputTokens Int?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@map("receipt_scan")
 }

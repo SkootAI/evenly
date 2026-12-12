@@ -52,6 +52,23 @@ export type ProfileInput = z.infer<typeof profileInput>;
 export const reminderInput = z.object({ toUserId: id });
 export type ReminderInput = z.infer<typeof reminderInput>;
 
+/** One receipt, bill or ride screenshot to read. Its size and real type are checked in the receipts service. */
+export const receiptInput = z.object({ groupId: id, file: z.file("Choose a photo or PDF") });
+
+/** What was read from a receipt, as printed on it. Only fills in the expense form; nothing here is saved as is. */
+export const receiptDraft = z.object({
+  isReceipt: z.boolean(),
+  merchant: z.string().nullable(),
+  total: z.string().nullable(),
+  currency: z.string().nullable(),
+  date: z.string().nullable(),
+  category: z.enum(Category),
+  lineItems: z.array(z.object({ name: z.string(), amount: z.string() })),
+  /** What the reader wasn't sure about, to show as a warning. */
+  uncertain: z.string().nullable(),
+});
+export type ReceiptDraftDTO = z.infer<typeof receiptDraft>;
+
 export const expenseListQuery = z.object({
   q: z.string().trim().max(80).optional(),
   category: z.enum(Category).optional(),
