@@ -223,7 +223,14 @@ test("weekly email goes to people who owe, once a week", async ({ browser, isMob
   expect(message.Text).toContain(`/groups/${group.id}/balances`);
   expect(message.Text).toContain("/settings");
 
-  // Asha is only owed, so she gets no weekly email.
-  expect(runWeekly(USERS.asha.email)).toMatch(/: 0 sent, 0 already sent, 0 failed/);
-  expect(await inboxCount(request, USERS.asha.email)).toBe(0);
+  // Asha is only owed here, so this group is in no weekly email to her. Other specs can leave her owing Ben
+  // elsewhere, so check this group rather than an empty inbox (the planner's unit test covers "only owed, no email").
+  const toAsha = runWeekly(USERS.asha.email);
+  expect(toAsha).toMatch(/: [01] sent, 0 already sent, 0 failed/);
+  await expect.poll(() => inboxCount(request, USERS.asha.email)).toBe(toAsha.includes(": 1 sent") ? 1 : 0);
+  const { messages: ashaMessages } = await (await request.get(inbox(USERS.asha.email))).json();
+  for (const { ID } of ashaMessages ?? []) {
+    const { Text } = await (await request.get(`${MAILPIT}/api/v1/message/${ID}`)).json();
+    expect(Text).not.toContain(group.name);
+  }
 });
