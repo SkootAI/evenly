@@ -6,7 +6,7 @@ import type { ExpenseInput, ExpenseListQuery, ExpenseSuggestionDTO, LedgerRowDTO
 import { computeSplit } from "@/shared/split";
 import { dateOnly, toDateInput } from "@/shared/dates";
 import { nextMonthly } from "@/shared/recurrence";
-import { buildSuggestions, starterSuggestions, SUGGESTION_HISTORY } from "@/shared/suggestions";
+import { buildSuggestions, starterSuggestions, SUGGESTION_HISTORY, wasEveryone } from "@/shared/suggestions";
 import { toPerson } from "@/server/modules/people/person.mapper";
 import { groupsService } from "@/server/modules/groups/groups.service";
 import { groupsRepository } from "@/server/modules/groups/groups.repository";
@@ -103,13 +103,22 @@ export const expensesService = {
   /** What a new expense can be filled in from: the group's usual expenses, or starters for its kind. */
   async suggestions(groupId: string, viewer: Viewer): Promise<ExpenseSuggestionDTO[]> {
     await groupsService.requireMember(groupId, viewer.id);
-    const [rows, [group]] = await Promise.all([
+    const [rows, group] = await Promise.all([
       expensesRepository.recentForSuggestions(groupId, SUGGESTION_HISTORY),
-      groupsRepository.withActiveMembers([groupId]),
+      groupsRepository.withMembershipDates(groupId),
     ]);
     const suggestions = buildSuggestions(
-      rows.map(({ shares, ...r }) => ({ ...r, peopleIds: shares.map((s) => s.userId) })),
-      group.memberships.map((m) => m.userId),
+      rows.map(({ shares, createdAt, ...r }) => {
+        const peopleIds = shares.map((s) => s.userId);
+        return {
+          ...r,
+          peopleIds,
+          everyone: wasEveryone(peopleIds, createdAt, group.memberships),
+          // Exact amounts have no weight: the amount is what was entered.
+          splitValues: Object.fromEntries(shares.map((s) => [s.userId, s.weight ?? s.amountMinor])),
+        };
+      }),
+      group.memberships.filter((m) => !m.leftAt).map((m) => m.userId),
     );
     return suggestions.length > 0 ? suggestions : starterSuggestions(group.kind);
   },

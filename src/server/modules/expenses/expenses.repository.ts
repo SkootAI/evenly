@@ -84,7 +84,9 @@ export const expensesRepository = {
         category: true,
         amountMinor: true,
         paidById: true,
-        shares: { select: { userId: true } },
+        splitMode: true,
+        createdAt: true,
+        shares: { select: { userId: true, amountMinor: true, weight: true } },
       },
     });
   },

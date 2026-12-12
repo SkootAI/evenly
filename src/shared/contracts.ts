@@ -114,8 +114,12 @@ export type ExpenseSuggestionDTO = {
   category: Category;
   /** Who usually pays; null keeps the sheet's default payer. */
   paidById: string | null;
-  /** Current members from the latest use; empty keeps the sheet's default people. */
+  /** Current members from the latest use, or all of them if it was split equally with everyone; empty keeps the sheet's default people. */
   peopleIds: string[];
+  /** How the latest use was split. */
+  splitMode: SplitMode;
+  /** Each person's part of an unequal split, as `splitPersonInput` takes it. Empty when it was equal. */
+  splitValues: Record<string, number>;
   /** Only when the last 3 amounts matched. */
   fixedAmountMinor: number | null;
   /** Uses among the group's recent expenses; 0 for starter suggestions. */

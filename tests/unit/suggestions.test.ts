@@ -1,12 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { Category, GroupKind } from "@/shared/enums";
-import { buildSuggestions, CHIP_LIMIT, matchSuggestions, starterSuggestions, type SuggestionSource } from "@/shared/suggestions";
+import { Category, GroupKind, SplitMode } from "@/shared/enums";
+import {
+  buildSuggestions,
+  CHIP_LIMIT,
+  matchSuggestions,
+  starterSuggestions,
+  wasEveryone,
+  type SuggestionSource,
+} from "@/shared/suggestions";
 
 const MEMBERS = ["asha", "ben", "cara"];
 
 /** Rows are newest first, as the repository returns them. */
 function row(description: string, over: Partial<SuggestionSource> = {}): SuggestionSource {
-  return { description, category: Category.OTHER, amountMinor: 100, paidById: "asha", peopleIds: ["asha", "ben"], ...over };
+  return {
+    description,
+    category: Category.OTHER,
+    amountMinor: 100,
+    paidById: "asha",
+    peopleIds: ["asha", "ben"],
+    everyone: false,
+    splitMode: SplitMode.EQUAL,
+    splitValues: {},
+    ...over,
+  };
 }
 
 describe("buildSuggestions", () => {
@@ -70,6 +87,25 @@ describe("buildSuggestions", () => {
     expect(buildSuggestions(rows, MEMBERS)[0]).toMatchObject({ paidById: null, peopleIds: [] });
   });
 
+  it("suggests everyone now when the latest use was split equally with everyone then", () => {
+    const [equal] = buildSuggestions([row("Wifi", { everyone: true }), row("Wifi")], MEMBERS);
+    expect(equal.peopleIds).toEqual(MEMBERS);
+    const [older] = buildSuggestions([row("Wifi"), row("Wifi", { everyone: true })], MEMBERS);
+    expect(older.peopleIds).toEqual(["asha", "ben"]);
+  });
+
+  it("keeps the latest split, and only current members' parts of it", () => {
+    const shares = { splitMode: SplitMode.SHARES, peopleIds: ["asha", "ben", "dev"], splitValues: { asha: 2, ben: 1, dev: 1 } };
+    expect(buildSuggestions([row("Rent", { ...shares, everyone: true }), row("Rent")], MEMBERS)[0]).toMatchObject({
+      splitMode: SplitMode.SHARES,
+      peopleIds: ["asha", "ben"],
+      splitValues: { asha: 2, ben: 1 },
+    });
+    const [equalAgain] = buildSuggestions([row("Rent", { splitValues: { asha: 50, ben: 50 } }), row("Rent", shares)], MEMBERS);
+    expect(equalAgain).toMatchObject({ splitMode: SplitMode.EQUAL });
+    expect(equalAgain.splitValues).toEqual({});
+  });
+
   it("sets a fixed amount only when the last 3 amounts match", () => {
     const fixed = (amounts: number[]) =>
       buildSuggestions(
@@ -94,6 +130,23 @@ describe("buildSuggestions", () => {
   it("returns nothing for no history, and skips blank descriptions", () => {
     expect(buildSuggestions([], MEMBERS)).toEqual([]);
     expect(buildSuggestions([row("   ")], MEMBERS)).toEqual([]);
+  });
+});
+
+describe("wasEveryone", () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+  const member = (userId: string, joined: number, left?: number) => ({
+    userId,
+    joinedAt: day(joined),
+    leftAt: left === undefined ? null : day(left),
+  });
+
+  it("counts only people who were members at the time", () => {
+    const memberships = [member("asha", 1), member("ben", 1), member("cara", 10), member("dev", 1, 5)];
+    expect(wasEveryone(["asha", "ben"], day(7), memberships)).toBe(true); // Dev had left, Cara hadn't joined
+    expect(wasEveryone(["asha", "ben"], day(3), memberships)).toBe(false); // Dev was still there
+    expect(wasEveryone(["asha", "ben"], day(12), memberships)).toBe(false); // Cara was left out
+    expect(wasEveryone(["asha", "ben", "cara"], day(12), memberships)).toBe(true);
   });
 });
 
@@ -155,6 +208,12 @@ describe("matchSuggestions", () => {
     expect(match("  UB ")).toEqual(["Uber"]);
     expect(match("ask")).toEqual(["Big Basket"]);
     expect(match("big   bas")).toEqual(["Big Basket"]);
+  });
+
+  it("puts the same description first, however often others are used", () => {
+    const cabs = buildSuggestions([row("Cab home"), row("Cab home"), row("Cab")], MEMBERS);
+    expect(matchSuggestions(cabs, " CAB ").map((s) => s.description)).toEqual(["Cab", "Cab home"]);
+    expect(matchSuggestions(cabs, "cab", 1).map((s) => s.description)).toEqual(["Cab"]);
   });
 
   it("returns nothing for empty input or no match, and stops at the limit", () => {

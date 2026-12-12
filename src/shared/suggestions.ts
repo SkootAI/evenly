@@ -1,4 +1,4 @@
-import { Category, GroupKind } from "./enums";
+import { Category, GroupKind, SplitMode } from "./enums";
 import type { ExpenseSuggestionDTO } from "./contracts";
 
 /** How many suggestions the sheet shows as chips. The description dropdown searches the rest too. */
@@ -14,7 +14,17 @@ export type SuggestionSource = {
   amountMinor: number;
   paidById: string;
   peopleIds: string[];
+  /** Whether that was everyone in the group at the time; see `wasEveryone`. */
+  everyone: boolean;
+  splitMode: SplitMode;
+  /** Each person's part, as entered: minor units, basis points or shares. Ignored for an equal split. */
+  splitValues: Record<string, number>;
 };
+
+/** Whether these people were the whole group at `at`, so that people who have joined since belong in the next one too. */
+export function wasEveryone(peopleIds: string[], at: Date, memberships: { userId: string; joinedAt: Date; leftAt: Date | null }[]) {
+  return memberships.every((m) => m.joinedAt > at || (m.leftAt !== null && m.leftAt <= at) || peopleIds.includes(m.userId));
+}
 
 /** Case and spacing don't make a different expense: " Groceries" and "groceries" are the same. */
 export function normaliseDescription(description: string) {
@@ -46,28 +56,35 @@ export function buildSuggestions(rows: SuggestionSource[], activeMemberIds: Iter
 function toSuggestion(uses: SuggestionSource[], members: Set<string>): ExpenseSuggestionDTO {
   const [latest, second, third] = uses;
   const fixed = third !== undefined && latest.amountMinor === second.amountMinor && second.amountMinor === third.amountMinor;
+  const equal = latest.splitMode === SplitMode.EQUAL;
+  // An unequal split has no part for someone new, so only an equal one grows with the group.
+  const peopleIds = equal && latest.everyone ? [...members] : latest.peopleIds.filter((id) => members.has(id));
   return {
     description: latest.description.trim().replace(/\s+/g, " "),
     category: latest.category,
     paidById: usualPayer(uses, members),
-    peopleIds: latest.peopleIds.filter((id) => members.has(id)),
+    peopleIds,
+    splitMode: latest.splitMode,
+    splitValues: equal ? {} : Object.fromEntries(peopleIds.map((id) => [id, latest.splitValues[id]])),
     fixedAmountMinor: fixed ? latest.amountMinor : null,
     count: uses.length,
   };
 }
 
-/** Suggestions matching what's typed, for the description dropdown: word starts first, then anywhere, each in the list's order. */
+/** Suggestions matching what's typed, for the description dropdown: the same description first, then word starts, then anywhere, each in the list's order. */
 export function matchSuggestions(suggestions: ExpenseSuggestionDTO[], typed: string, limit = 5): ExpenseSuggestionDTO[] {
   const q = normaliseDescription(typed);
   if (!q) return [];
+  const same: ExpenseSuggestionDTO[] = [];
   const starts: ExpenseSuggestionDTO[] = [];
   const inside: ExpenseSuggestionDTO[] = [];
   for (const s of suggestions) {
     const text = normaliseDescription(s.description);
-    if (text.startsWith(q) || text.split(" ").some((word) => word.startsWith(q))) starts.push(s);
+    if (text === q) same.push(s);
+    else if (text.startsWith(q) || text.split(" ").some((word) => word.startsWith(q))) starts.push(s);
     else if (text.includes(q)) inside.push(s);
   }
-  return [...starts, ...inside].slice(0, limit);
+  return [...same, ...starts, ...inside].slice(0, limit);
 }
 
 /** The current member who paid most often; a tie goes to whoever paid most recently. */
@@ -123,6 +140,8 @@ export function starterSuggestions(kind: GroupKind): ExpenseSuggestionDTO[] {
     category,
     paidById: null,
     peopleIds: [],
+    splitMode: SplitMode.EQUAL,
+    splitValues: {},
     fixedAmountMinor: null,
     count: 0,
   }));

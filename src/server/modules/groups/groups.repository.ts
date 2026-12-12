@@ -27,6 +27,14 @@ export const groupsRepository = {
     });
   },
 
+  /** The group's kind, and everyone who is or was in it with when they joined and left. */
+  withMembershipDates(groupId: string) {
+    return prisma.group.findUniqueOrThrow({
+      where: { id: groupId },
+      select: { kind: true, memberships: { orderBy: { joinedAt: "asc" }, select: { userId: true, joinedAt: true, leftAt: true } } },
+    });
+  },
+
   byInviteCode(code: string) {
     return prisma.group.findUnique({
       where: { inviteCode: code },

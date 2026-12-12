@@ -30,7 +30,7 @@ export function ExpenseDetailSheet({
   viewer: ViewerLite;
   onEdit: (expenseId: string) => void;
   /** A new expense copied from this one, dated today. */
-  onAddAgain: (expenseId: string, groupId: string) => void;
+  onAddAgain: (expense: ExpenseDTO) => void;
 }) {
   const [loadedExpense, setExpense] = useState<ExpenseDTO | null>(null);
   const expense = loadedExpense?.id === expenseId ? loadedExpense : null;
@@ -61,7 +61,7 @@ export function ExpenseDetailSheet({
             <Button variant="outline" className="h-11 flex-1 rounded-full text-[15px]" onClick={() => onEdit(e.id)}>
               <Pencil /> Edit
             </Button>
-            <Button variant="outline" className="h-11 flex-1 rounded-full text-[15px]" onClick={() => onAddAgain(e.id, e.groupId)}>
+            <Button variant="outline" className="h-11 flex-1 rounded-full text-[15px]" onClick={() => onAddAgain(e)}>
               <CopyPlus /> Add again
             </Button>
           </div>
