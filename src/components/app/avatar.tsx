@@ -12,9 +12,7 @@ export function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
-export function firstName(name: string) {
-  return name.trim().split(/\s+/)[0] ?? name;
-}
+export { firstName } from "@/shared/names";
 
 const sizes = {
   xs: "size-5 text-[9px]",

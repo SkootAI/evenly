@@ -919,7 +919,9 @@ async function insert<R>(label: string, data: R[], write: (batch: R[]) => Promis
 
 async function main() {
   console.log("Seeding Evenly…");
-  await prisma.$executeRawUnsafe(`TRUNCATE activity_event, expense_share, expense, settlement, recurring_rule, membership, "group"`);
+  await prisma.$executeRawUnsafe(
+    `TRUNCATE activity_event, expense_share, expense, settlement, recurring_rule, membership, email_send, "group"`,
+  );
   const removed = await prisma.user.deleteMany({ where: { email: { endsWith: "@example.com" } } });
   console.log(`  cleared (${removed.count} sample users removed)`);
 

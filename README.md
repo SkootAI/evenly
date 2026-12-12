@@ -14,7 +14,7 @@ npm run dev        # http://localhost:3000
 
 1. Sign in with any email. The link arrives in the local inbox: http://localhost:8025.
 2. `npm run db:seed` fills your account with groups and history (~5k people, ~80k expenses; about a minute).
-3. `npm run worker` in a second terminal runs background jobs (recurring expenses, monthly email).
+3. `npm run worker` in a second terminal runs background jobs (recurring expenses, monthly email, Monday settle-up reminders).
 
 ## Scripts
 
@@ -22,7 +22,7 @@ npm run dev        # http://localhost:3000
 | ------------------------------------------------- | ------------------------------------------------------------- |
 | `npm run setup`                                   | First run: .env, containers, schema. Safe to rerun            |
 | `npm run dev` / `worker`                          | App / job worker                                              |
-| `npm run job -- recurring\|digest [email]`        | Run a job once, now                                           |
+| `npm run job -- <job> [email]`                    | Run a job once, now: `recurring`, `digest` or `reminders`     |
 | `npm test` / `test:e2e`                           | Unit tests (Vitest) / browser tests (Playwright)              |
 | `npm run format` / `lint` / `typecheck` / `build` | Format / checks                                               |
 | `npm run db:seed [-- <email>…]`                   | Sample data; history goes to signed-in accounts or the emails |

@@ -45,8 +45,12 @@ export const profileInput = z.object({
   timezone: z.string().min(1).max(64).optional(),
   currency: currency.optional(),
   digestEnabled: z.boolean().optional(),
+  remindersEnabled: z.boolean().optional(),
 });
 export type ProfileInput = z.infer<typeof profileInput>;
+
+export const reminderInput = z.object({ toUserId: id });
+export type ReminderInput = z.infer<typeof reminderInput>;
 
 export const expenseListQuery = z.object({
   q: z.string().trim().max(80).optional(),

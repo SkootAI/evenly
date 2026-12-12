@@ -9,7 +9,7 @@ import { formatDay } from "@/shared/dates";
 import { Avatar, firstName } from "@/components/app/avatar";
 import { CategoryIcon } from "@/components/app/category-icon";
 import { GroupTile } from "@/components/app/group-tile";
-import { SettleButton } from "@/components/app/group-buttons";
+import { RemindButton, SettleButton } from "@/components/app/group-buttons";
 import { ExpenseLink } from "@/components/app/expense-link";
 import { Card, Empty, Section } from "@/components/app/section";
 import { cn } from "@/lib/utils";
@@ -72,6 +72,7 @@ export default async function PersonPage({ params }: { params: Promise<{ userId:
                     </span>
                   </span>
                 </Link>
+                {g.netMinor > 0 ? <RemindButton groupId={g.id} person={data.person} className="h-8 rounded-full px-3 text-xs" /> : null}
                 {g.netMinor !== 0 ? (
                   <SettleButton
                     groupId={g.id}
